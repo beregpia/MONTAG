@@ -1,0 +1,30 @@
+:root { color-scheme: dark; font-family: "Segoe UI", Arial, sans-serif; background: #10151b; color: #e9eff3; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 980px; padding: 34px 26px 28px; margin: auto; }
+header { display: flex; gap: 14px; align-items: center; margin-bottom: 26px; }
+.mark { background: #b9efce; color: #14261f; border-radius: 13px; width: 48px; height: 48px; display: grid; place-items: center; font-size: 25px; font-weight: 800; }
+.eyebrow { color: #85a398; font-size: 11px; font-weight: 700; letter-spacing: .13em; margin: 0 0 5px; }
+h1 { font-size: clamp(23px, 4vw, 30px); margin: 0; letter-spacing: -.03em; }
+h2 { font-size: 20px; margin: 0; }
+.intro, .results { border: 1px solid #2a363b; border-radius: 16px; padding: 25px; background: #182126; }
+.intro { margin-bottom: 16px; background: linear-gradient(120deg, #1c3029, #182126 75%); }
+.tag { display: inline-block; background: #27463a; color: #c6f5d8; padding: 7px 10px; border-radius: 6px; font-size: 11px; font-weight: bold; letter-spacing: .08em; }
+p { line-height: 1.55; }
+.intro p { max-width: 750px; }
+.hint, .privacy, footer, .format, label[for=report] { color: #a7b7b5; font-size: 13px; }
+.choose { cursor: pointer; display: inline-flex; align-items: center; gap: 25px; background: #b9efce; color: #14261f; font-size: 15px; font-weight: 700; padding: 13px 16px; border-radius: 8px; }
+.choose:hover { background: #d1f8df; }
+.choose:focus-within { outline: 2px solid white; }
+#midi-file { position: absolute; width: 1px; height: 1px; opacity: 0; }
+#midi-file:focus-visible + .format { outline: 2px solid #b9efce; }
+.format { display: inline-block; margin-left: 13px; }
+.result-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+button { background: transparent; color: #d4e1df; border: 1px solid #52625f; border-radius: 7px; padding: 9px 13px; cursor: pointer; }
+button:hover { background: #2b3937; }
+#status { color: #c3e7d2; font-size: 14px; }
+label[for=report] { display: block; margin-bottom: 8px; }
+textarea { display: block; width: 100%; min-height: 320px; resize: vertical; color: #d7e4e0; background: #10191a; border: 1px solid #344642; border-radius: 9px; padding: 14px; font: 13px/1.55 Consolas, monospace; }
+.privacy { margin-bottom: 0; }
+footer { margin-top: 18px; text-align: center; }
+@media (max-width: 520px) { main { padding: 20px 14px; } .intro, .results { padding: 18px; } .format { display: block; margin: 12px 0 0; } }
