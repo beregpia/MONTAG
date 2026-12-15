@@ -141,8 +141,11 @@ while ($null -ne ($line = $reader.ReadLine())) {
                         if ($null -eq $toolArgs -or @($toolArgs.PSObject.Properties).Count -ne 1 -or $toolArgs.confirm -ne 'EMPTY_PROJECT_READY') {
                             Error-Reply $id -32602 'Explicit empty-project confirmation required'; break
                         }
-                        $cubase = @(Get-Process -Name 'Cubase 16','Cubase16' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })
-                        if ($cubase.Count -eq 0) { Tool-Text $id @{ status = 'cubase_not_found'; repliesMatched = $false; detail = 'Окно Cubase 16 не найдено.' }; break }
+                        # Не пробуем MIDI, когда открыто несколько процессов Cubase или версия не определена.
+                        $cubase = @(Get-Process -Name 'Cubase*' -ErrorAction SilentlyContinue)
+                        if ($cubase.Count -ne 1 -or $cubase[0].ProcessName -notin @('Cubase 15','Cubase15','Cubase 16','Cubase16') -or $cubase[0].MainWindowHandle -eq [IntPtr]::Zero) {
+                            Tool-Text $id @{ status = 'cubase_not_ready'; repliesMatched = $false; detail = 'Нужно ровно одно открытое окно Cubase 15 или 16; закройте остальные процессы Cubase.' }; break
+                        }
                         if (-not ('MontagMidiLink' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'MidiLink.cs') }
                         Tool-Text $id ([MontagMidiLink]::Probe())
                     }

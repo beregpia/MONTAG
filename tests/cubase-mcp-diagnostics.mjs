@@ -41,6 +41,10 @@ test('MCP имеет три диагностических инструмент�
   assert.match(src, /'midi_remote_probe'/);
   assert.match(src, /EMPTY_PROJECT_READY/);
   assert.match(src, /Explicit empty-project confirmation required/);
+  assert.match(src, /Get-Process -Name 'Cubase\*' -ErrorAction SilentlyContinue/);
+  assert.match(src, /\$cubase\.Count -ne 1/);
+  assert.match(src, /'Cubase 15','Cubase15','Cubase 16','Cubase16'/);
+  assert.match(src, /cubase_not_ready/);
   assert.match(src, /-32602 'Unknown tool'/);
   assert.match(src, /PSObject\.Properties\['id'\]/);
 });
