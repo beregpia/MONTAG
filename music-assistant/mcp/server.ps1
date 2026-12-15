@@ -1,5 +1,5 @@
-﻿# Локальная MCP-диагностика. Два запроса только читают процессы и MIDI-порты.
-# Третий запрос по явному подтверждению отправляет только тестовые CC-сообщения.
+﻿# Локальная MCP-диагностика: процессы, MIDI, список имён VST и тестовые CC.
+# Сканирование VST и активный MIDI-тест доступны только по подтверждению.
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -99,6 +99,11 @@ $tools = @(
         inputSchema = @{ type = 'object'; properties = @{}; additionalProperties = $false }
     },
     @{
+        name = 'vst_plugin_inventory'
+        description = 'С явного разрешения перечислить имена кандидатов VST из стандартных папок Windows. Не загружает плагины, не сканирует произвольные пути и не определяет инструменты, совместимость, лицензии или качество звука. Имена могут попасть облачной модели.'
+        inputSchema = @{ type = 'object'; properties = @{ confirm = @{ type = 'string'; enum = @('SCAN_STANDARD_VST_FOLDERS'); description = 'Только после явного согласия пользователя на локальное чтение имён и возможную передачу списка модели.' } }; required = @('confirm'); additionalProperties = $false }
+    },
+    @{
         name = 'midi_remote_probe'
         description = 'С явного согласия пользователя проверить до двух тестовых MIDI-ответов скрипта MONTAG. Перед вызовом открыть пустой проект, выключить запись и мониторинг, исключить порты MONTAG из All MIDI Inputs. Пробник посылает только CC, не ноты и не команды Cubase.'
         inputSchema = @{ type = 'object'; properties = @{ confirm = @{ type = 'string'; enum = @('EMPTY_PROJECT_READY'); description = 'Только после явного подтверждения пользователем пустого проекта и безопасной настройки портов.' } }; required = @('confirm'); additionalProperties = $false }
@@ -120,7 +125,7 @@ while ($null -ne ($line = $reader.ReadLine())) {
                 $supported = @('2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25')
                 $requested = [string]$request.params.protocolVersion
                 $protocol = if ($requested -in $supported) { $requested } else { '2025-06-18' }
-                Result $id @{ protocolVersion = $protocol; capabilities = @{ tools = @{} }; serverInfo = @{ name = 'montag-cubase-diagnostics'; version = '0.1.0' }; instructions = 'Два инструмента только читают процессы и устройства. Третий с явного согласия проверяет тестовые MIDI-ответы, но не читает проект и не управляет Cubase.' }
+                Result $id @{ protocolVersion = $protocol; capabilities = @{ tools = @{} }; serverInfo = @{ name = 'montag-cubase-diagnostics'; version = '0.1.0' }; instructions = 'Диагностика процессов и портов, список кандидатов VST только с согласия и тестовые MIDI-ответы только с согласия; проект не читается и Cubase не управляется.' }
             }
             'ping' { Result $id @{} }
             'tools/list' { Result $id @{ tools = $tools } }
@@ -136,6 +141,13 @@ while ($null -ne ($line = $reader.ReadLine())) {
                     'midi_port_inventory' {
                         if ($null -ne $toolArgs -and @($toolArgs.PSObject.Properties).Count -gt 0) { Error-Reply $id -32602 'This tool accepts no arguments'; break }
                         Tool-Text $id (Get-MidiPorts)
+                    }
+                    'vst_plugin_inventory' {
+                        if ($null -eq $toolArgs -or @($toolArgs.PSObject.Properties).Count -ne 1 -or $toolArgs.confirm -cne 'SCAN_STANDARD_VST_FOLDERS') {
+                            Error-Reply $id -32602 'Explicit VST inventory confirmation required'; break
+                        }
+                        if (-not ('MontagVstInventory' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'VstInventory.cs') }
+                        Tool-Text $id ([MontagVstInventory]::Scan())
                     }
                     'midi_remote_probe' {
                         if ($null -eq $toolArgs -or @($toolArgs.PSObject.Properties).Count -ne 1 -or $toolArgs.confirm -ne 'EMPTY_PROJECT_READY') {

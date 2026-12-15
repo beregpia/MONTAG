@@ -32,13 +32,16 @@ test('Два базовых запроса не используют MIDI-вво
   assert.doesNotMatch(src, /MainWindowTitle|Get-Content|Set-Content|WriteAllText|WriteAllBytes/);
 });
 
-test('MCP имеет три диагностических инструмента и требует согласие для MIDI-пробы', () => {
+test('MCP имеет четыре диагностических инструмента и требует согласие для MIDI-пробы', () => {
   assert.match(src, /'initialize'/);
   assert.match(src, /'tools\/list'/);
   assert.match(src, /'tools\/call'/);
   assert.match(src, /'cubase_process_status'/);
   assert.match(src, /'midi_port_inventory'/);
   assert.match(src, /'midi_remote_probe'/);
+  assert.match(src, /'vst_plugin_inventory'/);
+  assert.match(src, /SCAN_STANDARD_VST_FOLDERS/);
+  assert.match(src, /Explicit VST inventory confirmation required/);
   assert.match(src, /EMPTY_PROJECT_READY/);
   assert.match(src, /Explicit empty-project confirmation required/);
   assert.match(src, /Get-Process -Name 'Cubase\*' -ErrorAction SilentlyContinue/);
@@ -70,7 +73,7 @@ test('живой MCP-протокол и вызовы в Windows', { skip: proce
     assert.equal(init.result.serverInfo.name, 'montag-cubase-diagnostics');
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
     const list = await rpc(2, 'tools/list');
-    assert.deepEqual(list.result.tools.map(t => t.name).sort(), ['cubase_process_status', 'midi_port_inventory', 'midi_remote_probe']);
+    assert.deepEqual(list.result.tools.map(t => t.name).sort(), ['cubase_process_status', 'midi_port_inventory', 'midi_remote_probe', 'vst_plugin_inventory']);
     for (const [id, name] of [[3, 'cubase_process_status'], [4, 'midi_port_inventory']]) {
       const response = await rpc(id, 'tools/call', { name, arguments: {} });
       assert.equal(response.result.isError, false);
@@ -80,6 +83,8 @@ test('живой MCP-протокол и вызовы в Windows', { skip: proce
     }
     const refused = await rpc(5, 'tools/call', { name: 'midi_remote_probe', arguments: {} });
     assert.equal(refused.error.code, -32602);
+    const vstRefused = await rpc(7, 'tools/call', { name: 'vst_plugin_inventory', arguments: {} });
+    assert.equal(vstRefused.error.code, -32602);
     const bad = await rpc(6, 'tools/call', { name: 'unknown', arguments: {} });
     assert.equal(bad.error.code, -32602);
   } finally { lines.close(); child.kill(); }
@@ -151,4 +156,18 @@ test('Установщик пробника требует закрыть Cubase
   assert.match(s, /Get-FileHash/);
   assert.match(s, /FileMode\]::CreateNew/);
   assert.doesNotMatch(s, /Remove-Item|Set-Content|Invoke-WebRequest|Invoke-RestMethod|Start-Process/i);
+});
+
+
+test('VST inventory не загружает плагины и не ищет в произвольных путях', () => {
+  const file = readFileSync(new URL('../music-assistant/mcp/VstInventory.cs', import.meta.url));
+  assert.deepEqual([...file.subarray(0, 3)], [239, 187, 191]);
+  const cs = file.toString('utf8');
+  assert.match(cs, /CommonProgramFiles/);
+  assert.match(cs, /FileAttributes.ReparsePoint/);
+  assert.match(cs, /found.Count >= 400/);
+  assert.match(cs, /clock.ElapsedMilliseconds >= 12000/);
+  assert.match(cs, /Path.GetFileNameWithoutExtension/);
+  assert.doesNotMatch(cs, /Assembly\.Load|LoadLibrary|Process\.Start|File\.Write|File\.Delete|Directory\.Delete|HttpClient|WebClient/);
+  assert.match(check.toString('utf8'), /VstInventory\.cs/);
 });
