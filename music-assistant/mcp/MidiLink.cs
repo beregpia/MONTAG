@@ -9,6 +9,9 @@ public sealed class MontagMidiLinkResult {
     public string status { get; set; }
     public string detail { get; set; }
     public bool repliesMatched { get; set; }
+    public int midiShortMessagesReceived { get; set; }
+    public int probeRepliesReceived { get; set; }
+    public int expectedRepliesMatched { get; set; }
     public bool trackListAvailable { get { return false; } }
 }
 public static class MontagMidiLink {
@@ -74,18 +77,21 @@ public static class MontagMidiLink {
         int first = 1 + random[0] % 126;
         int second = 1 + random[1] % 126;
         if (second == first) second = first == 126 ? 1 : first + 1;
-        int phase = 0;
+        int phase = 0, shortMessages = 0, probeReplies = 0;
         object gate = new object();
         IntPtr inHandle = IntPtr.Zero, outHandle = IntPtr.Zero;
         MidiInCallback callback = null;
+        using (var firstReceived = new ManualResetEvent(false))
         using (var complete = new ManualResetEvent(false)) {
             callback = delegate(IntPtr h, uint message, IntPtr instance, IntPtr data, IntPtr time) {
                 if (message != MimData) return;
+                Interlocked.Increment(ref shortMessages);
                 uint packed = unchecked((uint)data.ToInt64());
                 if ((packed & 255) != Status || ((packed >> 8) & 255) != ReplyCc) return;
+                Interlocked.Increment(ref probeReplies);
                 int value = (int)((packed >> 16) & 255);
                 lock (gate) {
-                    if (phase == 0 && value == first) phase = 1;
+                    if (phase == 0 && value == first) { phase = 1; firstReceived.Set(); }
                     else if (phase == 1 && value == second) { phase = 2; complete.Set(); }
                 }
             };
@@ -96,13 +102,29 @@ public static class MontagMidiLink {
                 if (code != 0) return Result("output_open_failed", "Не удалось открыть командный порт MIDI (код " + code + ").", false);
                 code = midiInStart(inHandle);
                 if (code != 0) return Result("input_start_failed", "Не удалось запустить приём MIDI (код " + code + ").", false);
-                // Reset the probe's custom variable so repeated tests still change it.
-                foreach (int value in new int[] { 0, first, second }) {
-                    code = midiOutShortMsg(outHandle, Pack(RequestCc, (uint)value));
-                    if (code != 0) return Result("send_failed", "Не удалось отправить диагностическое сообщение MIDI (код " + code + ").", false);
+                // Separate messages and wait for the first reply to avoid back-to-back value coalescing.
+                code = midiOutShortMsg(outHandle, Pack(RequestCc, 0));
+                if (code != 0) return Result("send_failed", "Не удалось отправить сброс MIDI (код " + code + ").", false);
+                Thread.Sleep(120);
+                code = midiOutShortMsg(outHandle, Pack(RequestCc, (uint)first));
+                if (code != 0) return Result("send_failed", "Не удалось отправить первый MIDI запрос (код " + code + ").", false);
+                bool gotFirst = firstReceived.WaitOne(1800);
+                bool gotBoth = false;
+                if (gotFirst) {
+                    code = midiOutShortMsg(outHandle, Pack(RequestCc, (uint)second));
+                    if (code != 0) return Result("send_failed", "Не удалось отправить второй MIDI запрос (код " + code + ").", false);
+                    gotBoth = complete.WaitOne(1800);
                 }
-                if (!complete.WaitOne(4000)) return Result("no_reply", "Ответ не пришёл. Проверьте загрузку MONTAG Probe и назначение портов в Cubase.", false);
-                return Result("matching_replies", "Получены два совпадающих ответа диагностического скрипта. Это не проверка дорожек и не защита от подмены другой локальной программой.", true);
+                int matched;
+                lock (gate) { matched = phase; }
+                return new MontagMidiLinkResult {
+                    status = gotBoth ? "matching_replies" : "no_reply",
+                    detail = gotBoth ? "Получены два совпадающих ответа. Это не проверка дорожек и не защита от подмены другой локальной программой." : "Два ожидаемых ответа не получены; счётчики показывают принятые сообщения и частичный результат.",
+                    repliesMatched = gotBoth,
+                    midiShortMessagesReceived = Interlocked.CompareExchange(ref shortMessages, 0, 0),
+                    probeRepliesReceived = Interlocked.CompareExchange(ref probeReplies, 0, 0),
+                    expectedRepliesMatched = matched
+                };
             } finally {
                 if (inHandle != IntPtr.Zero) { midiInStop(inHandle); midiInReset(inHandle); midiInClose(inHandle); }
                 if (outHandle != IntPtr.Zero) midiOutClose(outHandle);

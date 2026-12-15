@@ -128,10 +128,15 @@ test('C# MIDI-проба жёстко ограничена портами и д�
   assert.match(cs, /InputPort = "MONTAG From Cubase"/);
   assert.match(cs, /OutputPort = "MONTAG To Cubase"/);
   assert.match(cs, /Status = 0xBF, RequestCc = 119, ReplyCc = 118/);
-  assert.match(cs, /new int\[\] \{ 0, first, second \}/);
+  assert.match(cs, /Pack\(RequestCc, 0\)/);
+  assert.match(cs, /Pack\(RequestCc, \(uint\)first\)/);
+  assert.match(cs, /if \(gotFirst\) \{[\s\S]*Pack\(RequestCc, \(uint\)second\)/);
+  assert.match(cs, /expectedRepliesMatched = matched/);
+  assert.match(cs, /probeRepliesReceived =/);
   assert.match(cs, /midiOutShortMsg\(outHandle, Pack\(RequestCc/);
   assert.doesNotMatch(cs, /midiOutLongMsg|Process\.Start|HttpClient|WebClient/);
-  assert.match(cs, /complete\.WaitOne\(4000\)/);
+  assert.match(cs, /firstReceived\.WaitOne\(1800\)/);
+  assert.match(cs, /complete\.WaitOne\(1800\)/);
   assert.match(cs, /midiInClose\(inHandle\)/);
   assert.match(cs, /midiOutClose\(outHandle\)/);
 });
