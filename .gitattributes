@@ -22,3 +22,4 @@ dist/ export-ignore
 
 # UTF-8 BOM и CRLF нужны встроенному Windows PowerShell 5.1.
 music-assistant/*.ps1 -text
+music-assistant/mcp/*.ps1 -text
