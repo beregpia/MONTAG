@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 
 const path = new URL('../music-assistant/mcp/server.ps1', import.meta.url);
 const bytes = readFileSync(path);
@@ -20,22 +21,26 @@ test('Windows PowerShell: UTF-8 BOM и CRLF', () => {
   assert.match(bat, /%~dp0check\.ps1/);
 });
 
-test('MCP заявляет только диагностику, без MIDI-ввода/вывода и сетевого доступа', () => {
+test('Два базовых запроса не используют MIDI-ввод/вывод или сеть', () => {
   assert.match(src, /Get-Process -Name 'Cubase\*'/);
   assert.match(src, /midiInGetNumDevs/);
   assert.match(src, /midiOutGetDevCaps/);
+  assert.match(src, /midiRemoteConnected = \$null/);
   assert.match(src, /midiRemoteConnectionTested = \$false/);
   assert.match(src, /trackListAvailable = \$false/);
   assert.doesNotMatch(src, /\b(midiInOpen|midiOutOpen|midiOutShortMsg|midiOutLongMsg|SendKeys|Start-Process|Stop-Process|SetForegroundWindow|Set-ExecutionPolicy|Invoke-WebRequest|Invoke-RestMethod|WebClient|HttpClient|TcpClient)\b/i);
   assert.doesNotMatch(src, /MainWindowTitle|Get-Content|Set-Content|WriteAllText|WriteAllBytes/);
 });
 
-test('MCP имеет оба диагностических инструмента и отказывает неизвестным', () => {
+test('MCP имеет три диагностических инструмента и требует согласие для MIDI-пробы', () => {
   assert.match(src, /'initialize'/);
   assert.match(src, /'tools\/list'/);
   assert.match(src, /'tools\/call'/);
   assert.match(src, /'cubase_process_status'/);
   assert.match(src, /'midi_port_inventory'/);
+  assert.match(src, /'midi_remote_probe'/);
+  assert.match(src, /EMPTY_PROJECT_READY/);
+  assert.match(src, /Explicit empty-project confirmation required/);
   assert.match(src, /-32602 'Unknown tool'/);
   assert.match(src, /PSObject\.Properties\['id'\]/);
 });
@@ -61,7 +66,7 @@ test('живой MCP-протокол и вызовы в Windows', { skip: proce
     assert.equal(init.result.serverInfo.name, 'montag-cubase-diagnostics');
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
     const list = await rpc(2, 'tools/list');
-    assert.deepEqual(list.result.tools.map(t => t.name).sort(), ['cubase_process_status', 'midi_port_inventory']);
+    assert.deepEqual(list.result.tools.map(t => t.name).sort(), ['cubase_process_status', 'midi_port_inventory', 'midi_remote_probe']);
     for (const [id, name] of [[3, 'cubase_process_status'], [4, 'midi_port_inventory']]) {
       const response = await rpc(id, 'tools/call', { name, arguments: {} });
       assert.equal(response.result.isError, false);
@@ -69,7 +74,72 @@ test('живой MCP-протокол и вызовы в Windows', { skip: proce
       if (name === 'cubase_process_status') assert.equal(content.midiRemoteConnectionTested, false);
       else { assert.ok(Array.isArray(content.inputs)); assert.ok(Array.isArray(content.outputs)); }
     }
-    const bad = await rpc(5, 'tools/call', { name: 'unknown', arguments: {} });
+    const refused = await rpc(5, 'tools/call', { name: 'midi_remote_probe', arguments: {} });
+    assert.equal(refused.error.code, -32602);
+    const bad = await rpc(6, 'tools/call', { name: 'unknown', arguments: {} });
     assert.equal(bad.error.code, -32602);
   } finally { lines.close(); child.kill(); }
+});
+
+
+test('Cubase MIDI Remote скрипт отвечает только диагностическими CC без действий в проекте', () => {
+  const code = readFileSync(new URL('../music-assistant/mcp/remote/MONTAG_Probe.js', import.meta.url), 'utf8');
+  const sent = [];
+  const config = {};
+  const value = {};
+  const binding = {
+    setInputPort(p) { config.inputPort = p; return this; },
+    setIsConsuming(x) { config.consuming = x; return this; },
+    bindToControlChange(channel, cc) { config.channel = channel; config.cc = cc; return this; },
+  };
+  value.mMidiBinding = binding;
+  const input = {}, output = { sendMidi: (device, data) => sent.push({ device, data: Array.from(data) }) };
+  const pair = {
+    expectInputNameEquals(n) { config.inputName = n; },
+    expectOutputNameEquals(n) { config.outputName = n; },
+  };
+  const driver = {
+    mPorts: { makeMidiInput: () => input, makeMidiOutput: () => output },
+    makeDetectionUnit: () => ({ detectPortPair: () => pair }),
+    mSurface: { makeCustomValueVariable: () => value },
+    mMapping: { makePage: n => { config.page = n; } },
+  };
+  const sandbox = { require: name => { assert.equal(name, 'midiremote_api_v1'); return { makeDeviceDriver: () => driver }; } };
+  vm.runInNewContext(code, sandbox);
+  assert.equal(config.inputName, 'MONTAG To Cubase');
+  assert.equal(config.outputName, 'MONTAG From Cubase');
+  assert.equal(config.inputPort, input);
+  assert.deepEqual([config.channel, config.cc, config.consuming], [15, 119, true]);
+  value.mOnProcessValueChange('device', 0);
+  value.mOnProcessValueChange('device', 47 / 127);
+  value.mOnProcessValueChange('device', 100 / 127);
+  assert.deepEqual(sent.map(x => x.data), [[0xbf, 118, 47], [0xbf, 118, 100]]);
+  assert.doesNotMatch(code, /mHostAccess|makeValueBinding|makeCommandBinding|makeActionBinding/);
+});
+
+test('C# MIDI-проба жёстко ограничена портами и двумя диагностическими CC', () => {
+  const file = readFileSync(new URL('../music-assistant/mcp/MidiLink.cs', import.meta.url));
+  assert.deepEqual([...file.subarray(0, 3)], [239, 187, 191]);
+  const cs = file.toString('utf8');
+  assert.match(cs, /InputPort = "MONTAG From Cubase"/);
+  assert.match(cs, /OutputPort = "MONTAG To Cubase"/);
+  assert.match(cs, /Status = 0xBF, RequestCc = 119, ReplyCc = 118/);
+  assert.match(cs, /new int\[\] \{ 0, first, second \}/);
+  assert.match(cs, /midiOutShortMsg\(outHandle, Pack\(RequestCc/);
+  assert.doesNotMatch(cs, /midiOutLongMsg|Process\.Start|HttpClient|WebClient/);
+  assert.match(cs, /complete\.WaitOne\(4000\)/);
+  assert.match(cs, /midiInClose\(inHandle\)/);
+  assert.match(cs, /midiOutClose\(outHandle\)/);
+});
+
+test('Установщик пробника требует закрыть Cubase и не перезаписывает файл', () => {
+  const data = readFileSync(new URL('../music-assistant/mcp/install-probe.ps1', import.meta.url));
+  assert.deepEqual([...data.subarray(0, 3)], [239, 187, 191]);
+  const s = data.subarray(3).toString('utf8');
+  assert.doesNotMatch(s, /(?<!\r)\n/);
+  assert.match(s, /Get-Process -Name 'Cubase\*'/);
+  assert.match(s, /\$answer -cne 'YES'/);
+  assert.match(s, /Get-FileHash/);
+  assert.match(s, /FileMode\]::CreateNew/);
+  assert.doesNotMatch(s, /Remove-Item|Set-Content|Invoke-WebRequest|Invoke-RestMethod|Start-Process/i);
 });

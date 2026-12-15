@@ -1,5 +1,5 @@
-﻿# Только локальный MCP-пробник: процессы и названия MIDI-портов.
-# Не открывает MIDI-порты, не отправляет сообщения и не изменяет Cubase.
+﻿# Локальная MCP-диагностика. Два запроса только читают процессы и MIDI-порты.
+# Третий запрос по явному подтверждению отправляет только тестовые CC-сообщения.
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -30,10 +30,10 @@ function Get-CubaseStatus {
     return @{
         running = ($list.Count -gt 0)
         processes = $list
-        midiRemoteConnected = $false
+        midiRemoteConnected = $null
         midiRemoteConnectionTested = $false
         trackListAvailable = $false
-        message = 'Найденные процессы не подтверждают подключение к проекту Cubase. MIDI Remote пока не подключён.'
+        message = 'Этот запрос проверяет процесс, но не проверяет MIDI Remote или доступ к проекту.'
     }
 }
 function Get-MidiPorts {
@@ -97,6 +97,11 @@ $tools = @(
         name = 'midi_port_inventory'
         description = 'Перечислить имена MIDI-портов Windows без открытия портов. Это не проверка связи с Cubase.'
         inputSchema = @{ type = 'object'; properties = @{}; additionalProperties = $false }
+    },
+    @{
+        name = 'midi_remote_probe'
+        description = 'С явного согласия пользователя проверить два тестовых MIDI-ответа скрипта MONTAG. Перед вызовом открыть пустой проект, выключить запись и мониторинг, исключить порты MONTAG из All MIDI Inputs. Пробник посылает только CC, не ноты и не команды Cubase.'
+        inputSchema = @{ type = 'object'; properties = @{ confirm = @{ type = 'string'; enum = @('EMPTY_PROJECT_READY'); description = 'Только после явного подтверждения пользователем пустого проекта и безопасной настройки портов.' } }; required = @('confirm'); additionalProperties = $false }
     }
 )
 while ($null -ne ($line = $reader.ReadLine())) {
@@ -115,19 +120,32 @@ while ($null -ne ($line = $reader.ReadLine())) {
                 $supported = @('2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25')
                 $requested = [string]$request.params.protocolVersion
                 $protocol = if ($requested -in $supported) { $requested } else { '2025-06-18' }
-                Result $id @{ protocolVersion = $protocol; capabilities = @{ tools = @{} }; serverInfo = @{ name = 'montag-cubase-diagnostics'; version = '0.1.0' }; instructions = 'Пробник только перечисляет процессы и MIDI-устройства. Он не подключается к проекту Cubase и не управляет им.' }
+                Result $id @{ protocolVersion = $protocol; capabilities = @{ tools = @{} }; serverInfo = @{ name = 'montag-cubase-diagnostics'; version = '0.1.0' }; instructions = 'Два инструмента только читают процессы и устройства. Третий с явного согласия проверяет тестовые MIDI-ответы, но не читает проект и не управляет Cubase.' }
             }
             'ping' { Result $id @{} }
             'tools/list' { Result $id @{ tools = $tools } }
             'tools/call' {
                 $params = $request.params
                 if ($null -eq $params -or -not $params.name) { Error-Reply $id -32602 'Missing tool name'; break }
-                if ($null -ne $params.arguments -and @($params.arguments.PSObject.Properties).Count -gt 0) {
-                    Error-Reply $id -32602 'This tool accepts no arguments'; break
-                }
+                $toolArgs = $params.arguments
                 switch ([string]$params.name) {
-                    'cubase_process_status' { Tool-Text $id (Get-CubaseStatus) }
-                    'midi_port_inventory' { Tool-Text $id (Get-MidiPorts) }
+                    'cubase_process_status' {
+                        if ($null -ne $toolArgs -and @($toolArgs.PSObject.Properties).Count -gt 0) { Error-Reply $id -32602 'This tool accepts no arguments'; break }
+                        Tool-Text $id (Get-CubaseStatus)
+                    }
+                    'midi_port_inventory' {
+                        if ($null -ne $toolArgs -and @($toolArgs.PSObject.Properties).Count -gt 0) { Error-Reply $id -32602 'This tool accepts no arguments'; break }
+                        Tool-Text $id (Get-MidiPorts)
+                    }
+                    'midi_remote_probe' {
+                        if ($null -eq $toolArgs -or @($toolArgs.PSObject.Properties).Count -ne 1 -or $toolArgs.confirm -ne 'EMPTY_PROJECT_READY') {
+                            Error-Reply $id -32602 'Explicit empty-project confirmation required'; break
+                        }
+                        $cubase = @(Get-Process -Name 'Cubase 16','Cubase16' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero })
+                        if ($cubase.Count -eq 0) { Tool-Text $id @{ status = 'cubase_not_found'; repliesMatched = $false; detail = 'Окно Cubase 16 не найдено.' }; break }
+                        if (-not ('MontagMidiLink' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'MidiLink.cs') }
+                        Tool-Text $id ([MontagMidiLink]::Probe())
+                    }
                     default { Error-Reply $id -32602 'Unknown tool' }
                 }
             }
