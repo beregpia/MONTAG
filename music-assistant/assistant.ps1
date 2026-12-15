@@ -47,7 +47,7 @@ $form.Controls.Add($layout)
 $intro = New-Object System.Windows.Forms.Label
 $intro.AutoSize = $true
 $intro.MaximumSize = New-Object System.Drawing.Size(920, 0)
-$intro.Text = 'Пробник только читает доступные элементы окна Cubase. Он не меняет проект, не слушает звук и не подключается к интернету. Откройте копию проекта в Cubase.'
+$intro.Text = 'Пробник читает доступные элементы и текст со снимка Cubase. Он не меняет проект, не слушает звук и не подключается к интернету. Откройте копию проекта в Cubase.'
 $layout.Controls.Add($intro, 0, 0)
 
 $bar = New-Object System.Windows.Forms.FlowLayoutPanel
@@ -77,6 +77,7 @@ $actions.Dock = 'Fill'; $actions.AutoSize = $true; $actions.WrapContents = $true
 $layout.Controls.Add($actions, 0, 3)
 $saveReport = New-Button 'Сохранить отчёт…' $actions
 $saveImage = New-Button 'Сохранить снимок…' $actions
+$readText = New-Button 'Прочитать текст снимка' $actions
 $clear = New-Button 'Очистить' $actions
 
 $tabs = New-Object System.Windows.Forms.TabControl
@@ -214,6 +215,77 @@ $timer.Add_Tick({
         $form.Activate()
     } catch { Show-Error ("Снимок не сделан: " + $_.Exception.Message) }
 })
+# OCR использует только встроенный в Windows распознаватель. PNG находится в памяти,
+# даже временный файл на диске не создаётся. Это не зрительная модель и не чтение MIDI.
+function Invoke-WinRtOperation($operation, [Type]$resultType) {
+    $method = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.IsGenericMethodDefinition -and
+        $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+    } | Select-Object -First 1
+    if ($null -eq $method) { throw 'Не найден механизм ожидания Windows Runtime.' }
+    $task = $method.MakeGenericMethod($resultType).Invoke($null, @($operation))
+    return $task.GetAwaiter().GetResult()
+}
+function Read-SnapshotText([System.Drawing.Bitmap]$image) {
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    [void][Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+    [void][Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType = WindowsRuntime]
+    [void][Windows.Graphics.Imaging.SoftwareBitmap, Windows.Foundation, ContentType = WindowsRuntime]
+    [void][Windows.Media.Ocr.OcrResult, Windows.Foundation, ContentType = WindowsRuntime]
+    $languages = @([Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages)
+    # Интерфейс может быть русским, а имена дорожек — английскими.
+    $chosen = @()
+    foreach ($prefix in @('ru', 'en')) {
+        $lang = $languages | Where-Object { $_.LanguageTag -match ('^' + $prefix + '(-|$)') } | Select-Object -First 1
+        if ($null -ne $lang) { $chosen += $lang }
+    }
+    if ($chosen.Count -eq 0) {
+        throw 'В Windows не найдены установленные языки распознавания русского или английского текста. Помощник ничего не устанавливает автоматически.'
+    }
+    if ($image.Width -gt [Windows.Media.Ocr.OcrEngine]::MaxImageDimension -or $image.Height -gt [Windows.Media.Ocr.OcrEngine]::MaxImageDimension) {
+        throw 'Снимок слишком большой для распознавателя Windows.'
+    }
+    $memory = New-Object System.IO.MemoryStream
+    $randomStream = $null
+    $softwareBitmap = $null
+    try {
+        $image.Save($memory, [System.Drawing.Imaging.ImageFormat]::Png)
+        $memory.Position = 0
+        $randomStream = [System.IO.WindowsRuntimeStreamExtensions]::AsRandomAccessStream($memory)
+        $decoder = Invoke-WinRtOperation ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($randomStream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+        $softwareBitmap = Invoke-WinRtOperation ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+        $output = New-Object 'System.Collections.Generic.List[string]'
+        foreach ($lang in $chosen) {
+            $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($lang)
+            if ($null -eq $engine) { continue }
+            $result = Invoke-WinRtOperation ($engine.RecognizeAsync($softwareBitmap)) ([Windows.Media.Ocr.OcrResult])
+            $output.Add(('Язык распознавания: ' + $lang.LanguageTag))
+            if ([string]::IsNullOrWhiteSpace($result.Text)) { $output.Add('(текст не распознан)') }
+            else { foreach ($line in $result.Lines) { $output.Add($line.Text) } }
+            $output.Add('')
+        }
+        if ($output.Count -eq 0) { throw 'Не удалось запустить установленный распознаватель Windows.' }
+        return ($output -join "`r`n")
+    } finally {
+        if ($null -ne $softwareBitmap) { $softwareBitmap.Dispose() }
+        if ($null -ne $randomStream) { $randomStream.Dispose() }
+        $memory.Dispose()
+    }
+}
+$readText.Add_Click({
+    if ($null -eq $script:snapshot) { Show-Error 'Сначала нажмите «Снимок окна» и переключитесь в Cubase.'; return }
+    try {
+        $status.Text = 'Распознаю видимый текст локально средствами Windows…'
+        $form.Refresh()
+        $text = Read-SnapshotText $script:snapshot
+        $script:report = "ТЕКСТ СО СНИМКА (только видимая часть экрана; возможны ошибки):`r`n`r`n" + $text
+        $reportBox.Text = $script:report
+        $tabs.SelectedTab = $reportTab
+        $status.Text = 'Готово. Это надписи на изображении, не список всех дорожек и не ноты MIDI.'
+    } catch {
+        Show-Error ("Не удалось распознать снимок: " + $_.Exception.Message)
+    }
+})
 function Get-SaveDialog([string]$filter, [string]$filename) {
     $dialog = New-Object System.Windows.Forms.SaveFileDialog
     $dialog.Filter = $filter; $dialog.FileName = $filename
@@ -221,7 +293,7 @@ function Get-SaveDialog([string]$filter, [string]$filename) {
     return $dialog
 }
 $saveReport.Add_Click({
-    if (-not $script:report) { Show-Error 'Сначала нажмите «Посмотреть элементы».'; return }
+    if (-not $script:report) { Show-Error 'Сначала прочитайте элементы или текст снимка.'; return }
     $dialog = Get-SaveDialog 'Текстовый файл (*.txt)|*.txt' 'cubase-отчёт.txt'
     try {
         if ($dialog.ShowDialog($form) -eq [System.Windows.Forms.DialogResult]::OK) {

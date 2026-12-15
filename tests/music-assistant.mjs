@@ -39,3 +39,16 @@ test('запись файлов только после явного выбор�
   assert.match(script, /\$clear\.Add_Click/);
   assert.match(script, /\$script:snapshot\.Dispose\(\)/);
 });
+
+test('OCR работает только по нажатию и с находящимся в памяти снимком', () => {
+  assert.match(script, /\$readText\.Add_Click\(\{/);
+  assert.match(script, /if \(\$null -eq \$script:snapshot\) \{ Show-Error/);
+  assert.match(script, /Read-SnapshotText \$script:snapshot/);
+  assert.match(script, /\[Windows\.Media\.Ocr\.OcrEngine\]::AvailableRecognizerLanguages/);
+  assert.match(script, /foreach \(\$prefix in @\('ru', 'en'\)\)/);
+  assert.match(script, /New-Object System\.IO\.MemoryStream/);
+  assert.match(script, /AsRandomAccessStream\(\$memory\)/);
+  assert.match(script, /RecognizeAsync\(\$softwareBitmap\)/);
+  assert.match(script, /не список всех дорожек и не ноты MIDI/);
+  assert.doesNotMatch(script, /GetTempFileName|GetTempPath|DownloadFile|Invoke-WebRequest/i);
+});
