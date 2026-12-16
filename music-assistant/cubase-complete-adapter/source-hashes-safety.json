@@ -98,7 +98,7 @@
   "tests/CubaseCompleteMcp.Tests/BrokerCompatibilityTests.cs": "7f7fc2c6cbdd71adce521934e94c47cb4feff8c82f5eb1e4070ed1e9f2199c6f",
   "tests/CubaseCompleteMcp.Tests/CatalogAndGeneratorTests.cs": "a2a5c5b1a1f1331482361f95a5c726e91617ce42cfda4869312388ead2e70f47",
   "tests/CubaseCompleteMcp.Tests/CubaseCompleteMcp.Tests.csproj": "be2523c10f59fdc3de775f17ad2b6fc7a254a49558f0c83d5c16a2a9c53fced3",
-  "tests/CubaseCompleteMcp.Tests/DriverContract/driver-contract.mjs": "e9e62181ce1fdac0b1db4ccd0f9581870c96429f0db4ccc1d337fb242e933231",
+  "tests/CubaseCompleteMcp.Tests/DriverContract/driver-contract.mjs": "577d5d9794387f2efa2d31ae16f3088b6e31b25c2ea7308774f7e1b66e58bd92",
   "tests/CubaseCompleteMcp.Tests/DriverContractTests.cs": "55b4bb82dd4808e937de5a73dd3a925c3c8c76f0301688bb701955e2fe9998bc",
   "tests/CubaseCompleteMcp.Tests/ExportDialogReadingTests.cs": "3ec7fa347ff3bb0240c35236c1e125c328e909553477bbe5c118b7d266cd3678",
   "tests/CubaseCompleteMcp.Tests/Fakes/ControllerHarness.cs": "5aaeae1f5d8cf5b1d62ab7cd11c7ee2bb73c83c3129bb9d5e2aa7163edcf42e8",

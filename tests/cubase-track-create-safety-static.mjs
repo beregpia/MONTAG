@@ -22,6 +22,7 @@ for (const [path, expected] of Object.entries(safety)) {
 assert.deepEqual(Object.keys(safety).filter(path => safety[path] !== historic[path]).sort(), [
   'src/CubaseCompleteMcp.Broker/CubaseController.Reads.cs',
   'src/CubaseCompleteMcp.Broker/CubaseController.Workflows.cs',
+  'tests/CubaseCompleteMcp.Tests/DriverContract/driver-contract.mjs',
   'tests/CubaseCompleteMcp.Tests/Fakes/FakeHost.cs',
   'tests/CubaseCompleteMcp.Tests/G02TargetSafetyTests.cs',
   'tests/CubaseCompleteMcp.Tests/G04WorkflowTests.cs',

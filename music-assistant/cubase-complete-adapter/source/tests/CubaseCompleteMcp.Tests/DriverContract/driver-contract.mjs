@@ -363,6 +363,21 @@ scenario('TGT-06 track list scope', { channelCount: 4 }, function (host) {
   check('EQ child objects are not listed as tracks', list && list.channels.every(function (c) { return c.unique_id.indexOf('uid-eq') !== 0; }));
   check('a partly filled bank is not truncated', list && list.bank_truncated === false, list);
 });
+// Some hosts may expose the same object ID more than once in a direct tree. The raw snapshot is not deduplicated;
+// track.list filters repeated object IDs. This tests driver logic against a model, not Steinberg API guarantees.
+scenario('TGT-06 repeated mixer object id', { channelCount: 3 }, function (host) {
+  host.slots[2].current = host.slots[1].current;
+  const duplicateId = host.slots[1].current.tree.id;
+  const writesBefore = host.calls.surfaceWrites.length + host.calls.directWrites.length;
+  const raw = ok(host, 'raw mixer snapshot', 'direct.get', { root: 'mixer', max_nodes: 16, max_depth: 1, include_parameters: false });
+  check('raw snapshot preserves the duplicate', raw && raw.nodes.filter(function (n) { return n.object_id === duplicateId; }).length === 2, raw && raw.nodes);
+  const list = ok(host, 'deduplicated track list', 'track.list', {});
+  check('list returns the repeated object only once', list && list.channels.filter(function (c) { return c.runtime_id === duplicateId; }).length === 1, list && list.channels);
+  check('list reports two distinct observed objects', list && list.channels.length === 2 && list.available_channel_count === 2, list);
+  check('this small bank is not marked truncated', list && list.bank_truncated === false, list);
+  check('both operations are read-only in this mock', host.calls.surfaceWrites.length + host.calls.directWrites.length === writesBefore);
+});
+
 scenario('TGT-06 large mixer is not capped at 64', { channelCount: 64 }, function (host) {
   const list = ok(host, 'track.list', 'track.list', {});
   check('all 64 channels are listed without truncation', list && list.channels.length === 64 && list.bank_truncated === false, list && list.channels.length);
