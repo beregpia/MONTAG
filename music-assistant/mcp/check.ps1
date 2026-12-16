@@ -34,7 +34,7 @@ try {
     $process.StandardInput.Flush()
     $list = Call-Probe @{ jsonrpc = '2.0'; id = 2; method = 'tools/list'; params = @{} }
     $names = @($list.tools | ForEach-Object { $_.name })
-    if ($names.Count -ne 5 -or $names -notcontains 'cubase_visible_text_probe' -or $names -notcontains 'cubase_process_status' -or $names -notcontains 'midi_port_inventory' -or $names -notcontains 'midi_remote_probe' -or $names -notcontains 'vst_plugin_inventory') { throw 'Список инструментов не совпадает с ожидаемым.' }
+    if ($names.Count -ne 6 -or $names -notcontains 'cubase_confirm_add_track' -or $names -notcontains 'cubase_visible_text_probe' -or $names -notcontains 'cubase_process_status' -or $names -notcontains 'midi_port_inventory' -or $names -notcontains 'midi_remote_probe' -or $names -notcontains 'vst_plugin_inventory') { throw 'Список инструментов не совпадает с ожидаемым.' }
     $status = Call-Probe @{ jsonrpc = '2.0'; id = 3; method = 'tools/call'; params = @{ name = 'cubase_process_status'; arguments = @{} } }
     if ($status.isError -or $status.content.Count -ne 1) { throw 'Проверка Cubase завершилась ошибкой.' }
     $state = $status.content[0].text | ConvertFrom-Json -ErrorAction Stop

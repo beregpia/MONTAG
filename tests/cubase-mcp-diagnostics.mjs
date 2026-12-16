@@ -32,7 +32,7 @@ test('Два базовых запроса не используют MIDI-вво
   assert.doesNotMatch(src, /MainWindowTitle|Get-Content|Set-Content|WriteAllText|WriteAllBytes/);
 });
 
-test('MCP имеет пять диагностических инструментов и требует согласие на активные пробы', () => {
+test('MCP требует согласие на активные пробы', () => {
   assert.match(src, /'initialize'/);
   assert.match(src, /'tools\/list'/);
   assert.match(src, /'tools\/call'/);
@@ -75,7 +75,7 @@ test('живой MCP-протокол и вызовы в Windows', { skip: proce
     assert.equal(init.result.serverInfo.name, 'montag-cubase-diagnostics');
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
     const list = await rpc(2, 'tools/list');
-    assert.deepEqual(list.result.tools.map(t => t.name).sort(), ['cubase_process_status', 'cubase_visible_text_probe', 'midi_port_inventory', 'midi_remote_probe', 'vst_plugin_inventory']);
+    assert.deepEqual(list.result.tools.map(t => t.name).sort(), ['cubase_confirm_add_track', 'cubase_process_status', 'cubase_visible_text_probe', 'midi_port_inventory', 'midi_remote_probe', 'vst_plugin_inventory']);
     for (const [id, name] of [[3, 'cubase_process_status'], [4, 'midi_port_inventory']]) {
       const response = await rpc(id, 'tools/call', { name, arguments: {} });
       assert.equal(response.result.isError, false);
@@ -89,6 +89,8 @@ test('живой MCP-протокол и вызовы в Windows', { skip: proce
     assert.equal(vstRefused.error.code, -32602);
     const screenRefused = await rpc(8, 'tools/call', { name: 'cubase_visible_text_probe', arguments: { text: 'MONTAG_TEST_NEXUS' } });
     assert.equal(screenRefused.error.code, -32602);
+    const clickRefused = await rpc(9, 'tools/call', { name: 'cubase_confirm_add_track', arguments: { mode: 'click', confirm: 'ONE_CLICK_TEST_TRACK', token: 'bad' } });
+    assert.equal(JSON.parse(clickRefused.result.content[0].text).clickAttempted, false);
     const bad = await rpc(6, 'tools/call', { name: 'unknown', arguments: {} });
     assert.equal(bad.error.code, -32602);
   } finally { lines.close(); child.kill(); }
@@ -212,4 +214,28 @@ test('Экранная OCR-проба ограничена согласием, �
   assert.match(script, /System\.IO\.MemoryStream/);
   assert.match(script, /trackListAvailable = \$false/);
   assert.doesNotMatch(script, /SendKeys|SendInput|SetForegroundWindow|mouse_event|keybd_event|Invoke-WebRequest|Invoke-RestMethod|HttpClient|WebClient|Set-Content|Out-File|WriteAllText/i);
+});
+
+
+test('Клик ограничен двухфазной проверкой, подтверждением Windows и одним mouse-down', () => {
+  const bytes = readFileSync(new URL('../music-assistant/mcp/AddTrackClick.ps1', import.meta.url));
+  assert.deepEqual([...bytes.subarray(0,3)], [239,187,191]);
+  const script = bytes.subarray(3).toString('utf8');
+  assert.doesNotMatch(script, /(?<!\r)\n/);
+  assert.match(src, /PREVIEW_TEST_TRACK_DIALOG/);
+  assert.match(src, /ONE_CLICK_TEST_TRACK/);
+  assert.match(src, /montagClickToken = \$null/);
+  assert.match(src, /MessageBoxDefaultButton\]::Button2/);
+  assert.match(src, /Test-MontagClickTarget \$false/);
+  assert.match(src, /Test-MontagClickTarget \$true/);
+  assert.match(script, /GetForegroundWindow\(\) != foreground/);
+  assert.match(script, /WindowFromPoint/);
+  assert.match(script, /hash -cne \$hash2/);
+  assert.match(script, /deadline\.ElapsedMilliseconds -gt 20000/);
+  assert.match(script, /\$matches -ne 1/);
+  assert.match(script, /if \(-not \$execute\) \{ return/);
+  assert.equal((script.match(/input\[0\]\.data\.mouse\.flags = 2/g) || []).length, 1);
+  assert.match(script, /release\[0\]\.data\.mouse\.flags = 4/);
+  assert.match(script, /trackCreatedVerified = \$false/);
+  assert.doesNotMatch(script, /SetCursorPos|SendKeys|mouse_event|Invoke-WebRequest|HttpClient|WriteAllText/i);
 });

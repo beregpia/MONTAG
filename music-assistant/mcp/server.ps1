@@ -1,4 +1,4 @@
-﻿# Локальная MCP-диагностика: процессы, MIDI, список имён VST и тестовые CC.
+﻿# Локальный MCP Cubase: диагностика и экспериментальный однократный клик с подтверждением.
 # Сканирование VST и активный MIDI-тест доступны только по подтверждению.
 $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -87,6 +87,8 @@ public static class MontagMidiDevices {
         message = 'Это перечень устройств Windows, а не проверка связи с Cubase. Порты не открывались.'
     }
 }
+$script:montagClickToken = $null
+$script:montagClickExpires = [datetime]::MinValue
 $tools = @(
     @{
         name = 'cubase_process_status'
@@ -112,6 +114,16 @@ $tools = @(
         }; required = @('confirm','text'); additionalProperties = $false }
     },
     @{
+        name = 'cubase_confirm_add_track'
+        description = 'ЭКСПЕРИМЕНТ: только для пустого тестового проекта. Пользователь вручную проверяет открытый диалог инструментальной дорожки Nexus, MIDI Не подключен, количество 1 и имя. Prepare читает экран, создаёт одноразовый token без клика; click требует token и отдельного подтверждения в Windows. Пользователь наводит курсор на текст кнопки Добавить трек. Возможен ошибочный клик; результат нужно проверить вручную, повторять нельзя.'
+        annotations = @{ readOnlyHint = $false; destructiveHint = $true; idempotentHint = $false; openWorldHint = $false }
+        inputSchema = @{ type = 'object'; properties = @{
+            mode = @{ type = 'string'; enum = @('prepare','click') }
+            confirm = @{ type = 'string'; enum = @('PREVIEW_TEST_TRACK_DIALOG','ONE_CLICK_TEST_TRACK') }
+            token = @{ type = 'string'; maxLength = 32; description = 'Одноразовый token из успешного prepare; только для click.' }
+        }; required = @('mode','confirm'); additionalProperties = $false }
+    },
+    @{
         name = 'midi_remote_probe'
         description = 'С явного согласия пользователя проверить до двух тестовых MIDI-ответов скрипта MONTAG. Перед вызовом открыть пустой проект, выключить запись и мониторинг, исключить порты MONTAG из All MIDI Inputs. Пробник посылает только CC, не ноты и не команды Cubase.'
         inputSchema = @{ type = 'object'; properties = @{ confirm = @{ type = 'string'; enum = @('EMPTY_PROJECT_READY'); description = 'Только после явного подтверждения пользователем пустого проекта и безопасной настройки портов.' } }; required = @('confirm'); additionalProperties = $false }
@@ -133,7 +145,7 @@ while ($null -ne ($line = $reader.ReadLine())) {
                 $supported = @('2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25')
                 $requested = [string]$request.params.protocolVersion
                 $protocol = if ($requested -in $supported) { $requested } else { '2025-06-18' }
-                Result $id @{ protocolVersion = $protocol; capabilities = @{ tools = @{} }; serverInfo = @{ name = 'montag-cubase-diagnostics'; version = '0.1.0' }; instructions = 'Диагностика процессов и портов; список VST, снимок видимого экрана и тестовые MIDI-ответы только с согласия; проект напрямую не читается и Cubase не управляется.' }
+                Result $id @{ protocolVersion = $protocol; capabilities = @{ tools = @{} }; serverInfo = @{ name = 'montag-cubase-diagnostics'; version = '0.1.0' }; instructions = 'Диагностика и экспериментальный клик в Cubase только с индивидуальным подтверждением; успешное создание дорожки не подтверждается автоматически.' }
             }
             'ping' { Result $id @{} }
             'tools/list' { Result $id @{ tools = $tools } }
@@ -166,6 +178,34 @@ while ($null -ne ($line = $reader.ReadLine())) {
                         . (Join-Path $PSScriptRoot 'ScreenOcr.ps1')
                         Tool-Text $id (Test-MontagVisibleText $toolArgs.text)
                     }
+                    'cubase_confirm_add_track' {
+                        if ($null -eq $toolArgs -or $toolArgs.mode -isnot [string] -or $toolArgs.confirm -isnot [string]) { Error-Reply $id -32602 'Invalid confirmation'; break }
+                        $n = @($toolArgs.PSObject.Properties).Count
+                        if ($toolArgs.mode -ceq 'prepare' -and $toolArgs.confirm -ceq 'PREVIEW_TEST_TRACK_DIALOG' -and $n -eq 2) {
+                            $script:montagClickToken = $null
+                            . (Join-Path $PSScriptRoot 'ScreenOcr.ps1')
+                            . (Join-Path $PSScriptRoot 'AddTrackClick.ps1')
+                            $preview = Test-MontagClickTarget $false
+                            if ($preview.status -eq 'ready_for_confirmation') {
+                                $script:montagClickToken = [guid]::NewGuid().ToString('N')
+                                $script:montagClickExpires = [datetime]::UtcNow.AddMinutes(5)
+                                $preview.token = $script:montagClickToken
+                                $preview.expiresInSeconds = 300
+                            }
+                            Tool-Text $id $preview
+                        } elseif ($toolArgs.mode -ceq 'click' -and $toolArgs.confirm -ceq 'ONE_CLICK_TEST_TRACK' -and $n -eq 3 -and $toolArgs.token -is [string]) {
+                            $valid = $null -ne $script:montagClickToken -and $toolArgs.token -ceq $script:montagClickToken -and [datetime]::UtcNow -lt $script:montagClickExpires
+                            $script:montagClickToken = $null
+                            if (-not $valid) { Tool-Text $id @{ status = 'stopped'; clickAttempted = $false; reason = 'Подготовка отсутствует, устарела или уже использована.' }; break }
+                            . (Join-Path $PSScriptRoot 'ScreenOcr.ps1')
+                            . (Join-Path $PSScriptRoot 'AddTrackClick.ps1')
+                            Initialize-MontagClick
+                            $message = 'Одно нажатие в Cubase изменит проект. Вы лично проверили: новый пустой тестовый проект; открыто Добавить трек — Инструмент; выбран Nexus; MIDI вход Не подключен; количество 1; нужное имя? Нажмите Да только для ОДНОЙ попытки. Затем за 10 секунд вернитесь в Cubase и наведите указатель точно на слова Добавить трек, не нажимая. При сомнениях выберите Нет.'
+                            $answer = [System.Windows.Forms.MessageBox]::Show($message, 'MONTAG: разрешить одно нажатие?', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+                            if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { Tool-Text $id @{ status = 'cancelled'; clickAttempted = $false }; break }
+                            Tool-Text $id (Test-MontagClickTarget $true)
+                        } else { Error-Reply $id -32602 'Invalid mode or explicit confirmation'; break }
+                    }
                     'midi_remote_probe' {
                         if ($null -eq $toolArgs -or @($toolArgs.PSObject.Properties).Count -ne 1 -or $toolArgs.confirm -ne 'EMPTY_PROJECT_READY') {
                             Error-Reply $id -32602 'Explicit empty-project confirmation required'; break
@@ -185,7 +225,8 @@ while ($null -ne ($line = $reader.ReadLine())) {
         }
     } catch {
         # Не отдаём клиенту пути файлов или конфиденциальные технические подробности.
-        if ($request.method -eq 'tools/call' -and $request.params.name -eq 'cubase_visible_text_probe') { Tool-Text $id @{ error = 'Не удалось сделать снимок или выполнить OCR Windows.'; details = 'Проверьте открытое окно Cubase и доступность распознавания текста Windows.' } $true }
+        if ($request.method -eq 'tools/call' -and $request.params.name -eq 'cubase_confirm_add_track') { $script:montagClickToken = $null; Tool-Text $id @{ status = 'uncertain'; trackCreatedVerified = $false; error = 'Попытка прервана или ответ потерян. Если был запрошен click, не повторяйте: проверьте Cubase вручную.' } $true }
+        elseif ($request.method -eq 'tools/call' -and $request.params.name -eq 'cubase_visible_text_probe') { Tool-Text $id @{ error = 'Не удалось сделать снимок или выполнить OCR Windows.'; details = 'Проверьте открытое окно Cubase и доступность распознавания текста Windows.' } $true }
         elseif ($request.method -eq 'tools/call') { Tool-Text $id @{ error = 'Не удалось выполнить локальную проверку Windows.'; details = 'Проверьте, что сервер запущен на Windows и порты доступны.' } $true }
         else { Error-Reply $id -32603 'Internal error' }
     }
