@@ -37,47 +37,53 @@ try {
     }
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($foreground)
     if ($null -eq $root) { throw 'Windows не предоставила дерево элементов активного окна.' }
-    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
-    $queue = New-Object 'System.Collections.Generic.Queue[object]'
-    $queue.Enqueue([PSCustomObject]@{ Element = $root; Depth = 0 })
-    $clock = [System.Diagnostics.Stopwatch]::StartNew()
-    $count = 0
-    $errors = 0
-    Write-Host ''
-    Write-Host '--- НАЧАЛО СПИСКА ЭЛЕМЕНТОВ ---'
-    while ($queue.Count -gt 0 -and $count -lt 60 -and $clock.ElapsedMilliseconds -lt 5000) {
-        $item = $queue.Dequeue()
-        try {
-            $element = $item.Element
-            $current = $element.Current
-            $name = [string]$current.Name
-            $automationId = [string]$current.AutomationId
-            $controlType = [string]$current.ControlType.ProgrammaticName
-            $name = $name.Replace("`r", ' ').Replace("`n", ' ')
-            $automationId = $automationId.Replace("`r", ' ').Replace("`n", ' ')
-            if ($name.Length -gt 100) { $name = $name.Substring(0, 100) + '...' }
-            if ($automationId.Length -gt 100) { $automationId = $automationId.Substring(0, 100) + '...' }
-            $invoke = $false; $value = $false; $selection = $false; $pattern = $null
-            try { $invoke = $element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern) } catch { }
-            $pattern = $null
-            try { $value = $element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) } catch { }
-            $pattern = $null
-            try { $selection = $element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern) } catch { }
-            Write-Host ("{0} | {1} | name={2} | id={3} | invoke={4} value={5} select={6}" -f $item.Depth, $controlType, $name, $automationId, $invoke, $value, $selection)
-            $count++
-            if ($item.Depth -lt 5) {
-                $child = $walker.GetFirstChild($element)
-                $siblings = 0
-                while ($null -ne $child -and ($queue.Count + $count) -lt 60 -and $siblings -lt 60 -and $clock.ElapsedMilliseconds -lt 5000) {
-                    $queue.Enqueue([PSCustomObject]@{ Element = $child; Depth = $item.Depth + 1 })
-                    $child = $walker.GetNextSibling($child)
-                    $siblings++
+    $views = @(
+        [PSCustomObject]@{ Name = 'CONTROL VIEW'; Walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker },
+        [PSCustomObject]@{ Name = 'RAW VIEW'; Walker = [System.Windows.Automation.TreeWalker]::RawViewWalker }
+    )
+    foreach ($view in $views) {
+        $walker = $view.Walker
+        $queue = New-Object 'System.Collections.Generic.Queue[object]'
+        $queue.Enqueue([PSCustomObject]@{ Element = $root; Depth = 0 })
+        $clock = [System.Diagnostics.Stopwatch]::StartNew()
+        $count = 0
+        $errors = 0
+        Write-Host ''
+        Write-Host ('--- НАЧАЛО СПИСКА: ' + $view.Name + ' ---')
+        while ($queue.Count -gt 0 -and $count -lt 60 -and $clock.ElapsedMilliseconds -lt 5000) {
+            $item = $queue.Dequeue()
+            try {
+                $element = $item.Element
+                $current = $element.Current
+                $name = [string]$current.Name
+                $automationId = [string]$current.AutomationId
+                $controlType = [string]$current.ControlType.ProgrammaticName
+                $name = $name.Replace("`r", ' ').Replace("`n", ' ')
+                $automationId = $automationId.Replace("`r", ' ').Replace("`n", ' ')
+                if ($name.Length -gt 100) { $name = $name.Substring(0, 100) + '...' }
+                if ($automationId.Length -gt 100) { $automationId = $automationId.Substring(0, 100) + '...' }
+                $invoke = $false; $value = $false; $selection = $false; $pattern = $null
+                try { $invoke = $element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern) } catch { }
+                $pattern = $null
+                try { $value = $element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern) } catch { }
+                $pattern = $null
+                try { $selection = $element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern) } catch { }
+                Write-Host ("{0} | {1} | name={2} | id={3} | invoke={4} value={5} select={6}" -f $item.Depth, $controlType, $name, $automationId, $invoke, $value, $selection)
+                $count++
+                if ($item.Depth -lt 5) {
+                    $child = $walker.GetFirstChild($element)
+                    $siblings = 0
+                    while ($null -ne $child -and ($queue.Count + $count) -lt 60 -and $siblings -lt 60 -and $clock.ElapsedMilliseconds -lt 5000) {
+                        $queue.Enqueue([PSCustomObject]@{ Element = $child; Depth = $item.Depth + 1 })
+                        $child = $walker.GetNextSibling($child)
+                        $siblings++
+                    }
                 }
-            }
-        } catch { $errors++ }
+            } catch { $errors++ }
+        }
+        Write-Host ('--- КОНЕЦ СПИСКА: ' + $view.Name + ' ---')
+        Write-Host ("Элементов: {0}; ошибок чтения: {1}; осталось в очереди: {2}." -f $count, $errors, $queue.Count)
     }
-    Write-Host '--- КОНЕЦ СПИСКА ЭЛЕМЕНТОВ ---'
-    Write-Host ("Элементов: {0}; ошибок чтения: {1}; осталось в очереди: {2}." -f $count, $errors, $queue.Count)
     Write-Host 'Значения полей, звук и проект не читаются; список может быть неполным.'
     Write-Host 'Перед отправкой отчёта скройте личные названия, если они попали в имена элементов.'
 } catch {

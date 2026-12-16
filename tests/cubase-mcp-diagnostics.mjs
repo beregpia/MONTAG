@@ -186,6 +186,9 @@ test('Пробник диалога проверяет только активн
   assert.match(script, /\$cubase\.Count -ne 1/);
   assert.match(script, /\$count -lt 60/);
   assert.match(script, /\$clock\.ElapsedMilliseconds -lt 5000/);
+  assert.match(script, /ControlViewWalker/);
+  assert.match(script, /RawViewWalker/);
+  assert.match(script, /foreach \(\$view in \$views\)/);
   assert.match(script, /TryGetCurrentPattern/);
   assert.doesNotMatch(script, /\.Invoke\s*\(|\.SetValue\s*\(|SendKeys|SetForegroundWindow|SendInput|mouse_event|keybd_event|Invoke-WebRequest|Invoke-RestMethod|HttpClient|WebClient|Set-Content|Out-File|WriteAllText/i);
   assert.doesNotMatch(script, /ValuePattern\]::Current|\.Current\.Value/);
