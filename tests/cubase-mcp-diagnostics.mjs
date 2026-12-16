@@ -171,3 +171,22 @@ test('VST inventory не загружает плагины и не ищет в �
   assert.doesNotMatch(cs, /Assembly\.Load|LoadLibrary|Process\.Start|File\.Write|File\.Delete|Directory\.Delete|HttpClient|WebClient/);
   assert.match(check.toString('utf8'), /VstInventory\.cs/);
 });
+
+test('Пробник диалога проверяет только активное окно Cubase и не управляет им', () => {
+  const file = readFileSync(new URL('../music-assistant/mcp/inspect-add-track-dialog.ps1', import.meta.url));
+  const batFile = readFileSync(new URL('../music-assistant/mcp/INSPECT-DIALOG.bat', import.meta.url), 'utf8');
+  assert.deepEqual([...file.subarray(0, 3)], [239, 187, 191]);
+  const script = file.subarray(3).toString('utf8');
+  assert.doesNotMatch(script, /(?<!\r)\n/);
+  assert.doesNotMatch(batFile, /(?<!\r)\n/);
+  assert.match(batFile, /%~dp0inspect-add-track-dialog\.ps1/);
+  assert.match(script, /GetForegroundWindow\(\)/);
+  assert.match(script, /GetWindowThreadProcessId\(\$foreground/);
+  assert.match(script, /\$foregroundPid -ne \[uint32\]\$cubase\[0\]\.Id/);
+  assert.match(script, /\$cubase\.Count -ne 1/);
+  assert.match(script, /\$count -lt 60/);
+  assert.match(script, /\$clock\.ElapsedMilliseconds -lt 5000/);
+  assert.match(script, /TryGetCurrentPattern/);
+  assert.doesNotMatch(script, /\.Invoke\s*\(|\.SetValue\s*\(|SendKeys|SetForegroundWindow|SendInput|mouse_event|keybd_event|Invoke-WebRequest|Invoke-RestMethod|HttpClient|WebClient|Set-Content|Out-File|WriteAllText/i);
+  assert.doesNotMatch(script, /ValuePattern\]::Current|\.Current\.Value/);
+});
