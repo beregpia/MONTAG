@@ -53,6 +53,13 @@ for (const word of [null, { text: 'MIDI', x: -1, y: 125, width: 20, height: 20 }
   assert.equal(inspectMidiHeaderCandidate({ ...header, words: [word] }).candidate, null);
 }
 assert.equal(inspectMidiHeaderCandidate({ ...header, words: [{ ...header.words[0], text: 'MlDI' }] }).candidate, null);
+// Tesseract can output exact "MIDI" for source pixels that actually say "MIDl" (lowercase L).
+// The prototype sees only the OCR output, so it must never convert that candidate into verification or permission.
+const misrecognizedSource = structuredClone(header);
+const misrecognized = inspectMidiHeaderCandidate(misrecognizedSource);
+assert.equal(misrecognized.candidate, 'midi_header_text_only');
+assert.equal(misrecognized.verified, false);
+assert.equal(misrecognized.authorized, false);
 // Even a perfect-looking input could be supplied by a different window: it NEVER authorizes GUI input.
 assert.equal(inspectMidiHeaderCandidate(header).authorized, false);
 console.log('PASS: offline focus evidence prototype; no Cubase access or action verification.');
