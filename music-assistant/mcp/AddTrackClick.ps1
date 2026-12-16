@@ -131,7 +131,10 @@ function Get-MontagScreenCapture([System.Drawing.Rectangle]$rect) {
         return $bitmap
     } catch { $bitmap.Dispose(); throw }
 }
-function Test-MontagClickTarget([bool]$execute) {
+function Test-MontagClickTarget([bool]$execute, [System.Diagnostics.Stopwatch]$overallClock = $null) {
+    if ($null -ne $overallClock -and $overallClock.ElapsedMilliseconds -ge 38000) {
+        return @{ status = 'stopped'; reason = 'Истекло время общей проверки.'; clickAttempted = $false }
+    }
     Initialize-MontagClick
     $cubase = @(Get-Process -Name 'Cubase*' -ErrorAction SilentlyContinue)
     if ($cubase.Count -ne 1 -or $cubase[0].ProcessName -notin @('Cubase 15','Cubase15','Cubase 16','Cubase16') -or $cubase[0].MainWindowHandle -eq [IntPtr]::Zero) {
@@ -196,6 +199,7 @@ function Test-MontagClickTarget([bool]$execute) {
         if ($hash -cne $hash2) { return @{ status = 'stopped'; reason = 'Экран изменился во время проверки.'; clickAttempted = $false } }
         if ($deadline.ElapsedMilliseconds -gt 20000) { return @{ status = 'stopped'; reason = 'Время проверки истекло.'; clickAttempted = $false } }
         if (-not $execute) { return @{ status = 'ready_for_confirmation'; clickAttempted = $false; message = 'Только предварительная проверка. Настройки и число дорожек пользователь проверяет сам.' } }
+        if ($null -eq $overallClock -or $overallClock.ElapsedMilliseconds -ge 50000) { return @{ status = 'stopped'; reason = 'Истекло время общей проверки.'; clickAttempted = $false } }
         $sent = [MontagSingleClick]::ClickIfStable($handle, $pidAtStart, $point.X, $point.Y)
         if ($sent -eq -1) { return @{ status = 'stopped'; reason = 'Фокус, указатель или нажатые клавиши изменились.'; clickAttempted = $false } }
         if ($sent -ne 2) { return @{ status = 'uncertain'; clickAttempted = $true; injectedEvents = $sent; trackCreatedVerified = $false; message = 'Результат неопределён. Не повторяйте: проверьте Cubase вручную.' } }

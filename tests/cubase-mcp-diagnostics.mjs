@@ -91,6 +91,8 @@ test('живой MCP-протокол и вызовы в Windows', { skip: proce
     assert.equal(screenRefused.error.code, -32602);
     const windowTestRefused = await rpc(11, 'tools/call', { name: 'cubase_confirm_add_track', arguments: { mode: 'approval_window_test' } });
     assert.equal(windowTestRefused.error.code, -32602);
+    const localClickRefused = await rpc(13, 'tools/call', { name: 'cubase_confirm_add_track', arguments: { mode: 'local_guided', confirm: 'LOCAL_SINGLE_NEXUS_TRACK', code: 'bad' } });
+    assert.equal(localClickRefused.error.code, -32602);
     const linkRefused = await rpc(12, 'tools/call', { name: 'cubase_local_confirmation_link_test', arguments: {} });
     assert.equal(linkRefused.error.code, -32602);
     const guidedRefused = await rpc(10, 'tools/call', { name: 'cubase_confirm_add_track', arguments: { mode: 'guided' } });
@@ -223,7 +225,7 @@ test('Экранная OCR-проба ограничена согласием, �
 });
 
 
-test('Нажатия Cubase отключены, а отдельная локальная проверка не управляет мышью', () => {
+test('Локальное разрешение защищает одно нажатие, а тестовый канал не управляет мышью', () => {
   const bytes = readFileSync(new URL('../music-assistant/mcp/AddTrackClick.ps1', import.meta.url));
   const guiBytes = readFileSync(new URL('../music-assistant/mcp/local-approval-test.ps1', import.meta.url));
   const linkBytes = readFileSync(new URL('../music-assistant/mcp/LocalApprovalLink.ps1', import.meta.url));
@@ -240,7 +242,26 @@ test('Нажатия Cubase отключены, а отдельная локал
   assert.match(actionBranch, /status = 'disabled'/);
   assert.match(actionBranch, /clickAttempted = \$false/);
   assert.doesNotMatch(actionBranch, /Test-MontagClickTarget|Confirm-MontagGuidedClick|SendInput/);
-  assert.doesNotMatch(src, /Test-MontagClickTarget \$true/);
+  const localAction = src.split("$toolArgs.mode -ceq 'local_guided'")[1].split("$toolArgs.mode -ceq 'guided'")[0];
+  assert.match(localAction, /usedTrackCodes\.Add/);
+  assert.match(localAction, /code -cmatch/);
+  assert.ok(localAction.indexOf('Test-MontagClickTarget $false') < localAction.indexOf('Request-MontagOneClickApproval'));
+  assert.ok(localAction.indexOf('Request-MontagOneClickApproval') < localAction.indexOf('Test-MontagClickTarget $true $overallClock'));
+  assert.match(localAction, /preview.status -ne 'ready_for_confirmation'/);
+  assert.match(localAction, /consent.approved -ne \$true/);
+  assert.match(localAction, /ElapsedMilliseconds -ge 20000/);
+  const action = bytes.subarray(3).toString('utf8');
+  assert.match(action, /overallClock.ElapsedMilliseconds -ge 50000/);
+  assert.match(action, /trackCreatedVerified = \$false/);
+  assert.match(action, /GetForegroundWindow\(\) != foreground/);
+  assert.match(action, /WindowFromPoint/);
+  assert.match(action, /hash -cne \$hash2/);
+  assert.match(action, /\$matches -ne 1/);
+  assert.match(action, /if \(-not \$execute\) \{ return/);
+  assert.equal((action.match(/input\[0\]\.data\.mouse\.flags = 2/g) || []).length, 1);
+  assert.match(action, /release\[0\]\.data\.mouse\.flags = 4/);
+  assert.doesNotMatch(action, /SetCursorPos|SendKeys|mouse_event|Invoke-WebRequest|HttpClient|WriteAllText/i);
+
   assert.match(src, /TEST_LOCAL_CONFIRMATION_LINK/);
   assert.match(src, /\$toolArgs.code -cnotmatch/);
   assert.match(gui, /NamedPipeServerStream/);
@@ -253,4 +274,17 @@ test('Нажатия Cubase отключены, а отдельная локал
   assert.match(link, /Wait\(50000\)/);
   assert.match(link, /clickAttempted = \$false/);
   assert.doesNotMatch(gui + link, /SendKeys|SendInput|SetCursorPos|mouse_event|Invoke-WebRequest|HttpClient|WriteAllText/i);
+  const approvalGui = readFileSync(new URL('../music-assistant/mcp/local-track-approval.ps1', import.meta.url), 'utf8');
+  const approvalLink = readFileSync(new URL('../music-assistant/mcp/TrackApprovalLink.ps1', import.meta.url), 'utf8');
+  const approvalBat = readFileSync(new URL('../music-assistant/mcp/AUTHORIZE-ONE-TRACK.bat', import.meta.url), 'utf8');
+  assert.match(approvalBat, /%~dp0local-track-approval\.ps1/);
+  assert.match(approvalGui, /MONTAG-approval-track-/);
+  assert.match(approvalLink, /MONTAG-approval-track-/);
+  assert.match(gui, /MONTAG-approval-test-/);
+  assert.match(approvalGui, /\$yes.Enabled = \$false/);
+  assert.match(approvalGui, /pending.IsCompleted/);
+  assert.match(approvalGui, /Finish-TrackApproval 65/);
+  assert.match(approvalLink, /\$bytes\[0\] -ne 65/);
+  assert.match(approvalLink, /Wait\(20000\)/);
+  assert.doesNotMatch(approvalGui + approvalLink, /SendKeys|SendInput|SetCursorPos|mouse_event|Invoke-WebRequest|HttpClient|WriteAllText/i);
 });
