@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { classifyFocusEvidence, checkOneTrackText } from '../music-assistant/cubase-complete-adapter/diagnostics/focus-evidence-prototype.mjs';
+import { classifyFocusEvidence, checkOneTrackText, inspectMidiHeaderCandidate } from '../music-assistant/cubase-complete-adapter/diagnostics/focus-evidence-prototype.mjs';
 
 // Geometry based on one observed layout; no window handles, user data or screenshots are included.
 const name = {
@@ -40,4 +40,19 @@ for (const value of ['11', '01', '1.0', '1 ', '', 1, null, undefined]) {
   assert.deepEqual(checkOneTrackText(value), { matches: false, verified: false });
 }
 assert.deepEqual(checkOneTrackText('1'), { matches: true, verified: false });
+// Entire input is fabricated or manually transcribed; no source is independently authenticated.
+const header = { width: 910, height: 833, words: [{ text: 'MIDI', x: 180, y: 125, width: 200, height: 65 }] };
+assert.deepEqual(inspectMidiHeaderCandidate(header), { candidate: 'midi_header_text_only',
+  reason: 'ocr_and_geometry_do_not_verify_dialog_type', verified: false, authorized: false });
+// The instrument dialog also contains a MIDI input label: outside the header it must not count.
+const instrument = { width: 910, height: 833, words: [{ text: 'MIDI', x: 55, y: 332, width: 80, height: 30 }] };
+assert.equal(inspectMidiHeaderCandidate(instrument).candidate, null);
+assert.equal(inspectMidiHeaderCandidate({ ...header, words: [...header.words, ...header.words] }).candidate, null);
+for (const word of [null, { text: 'MIDI', x: -1, y: 125, width: 20, height: 20 },
+  { text: 'MIDI', x: 180, y: 125, width: Infinity, height: 65 }]) {
+  assert.equal(inspectMidiHeaderCandidate({ ...header, words: [word] }).candidate, null);
+}
+assert.equal(inspectMidiHeaderCandidate({ ...header, words: [{ ...header.words[0], text: 'MlDI' }] }).candidate, null);
+// Even a perfect-looking input could be supplied by a different window: it NEVER authorizes GUI input.
+assert.equal(inspectMidiHeaderCandidate(header).authorized, false);
 console.log('PASS: offline focus evidence prototype; no Cubase access or action verification.');

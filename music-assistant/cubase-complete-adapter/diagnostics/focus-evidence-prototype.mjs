@@ -51,3 +51,24 @@ export function classifyFocusEvidence(input) {
 export function checkOneTrackText(readback) {
   return { matches: typeof readback === 'string' && readback === '1', verified: false };
 }
+
+/**
+ * Offline OCR experiment using manually supplied words and one observed layout's normalized header area.
+ * It does not capture a window, verify a dialog, validate OCR or authorize interaction. A positive result can
+ * be produced by arbitrary text in the same area (including an unrelated or malicious window).
+ */
+export function inspectMidiHeaderCandidate(input) {
+  const reject = reason => ({ candidate: null, reason, verified: false, authorized: false });
+  if (!input || !finite(input.width) || !finite(input.height) || input.width <= 0 || input.height <= 0 ||
+      !Array.isArray(input.words)) return reject('invalid_input');
+  if (!input.words.every(word => typeof word?.text === 'string' && rectValid(word, input.width, input.height))) {
+    return reject('invalid_word');
+  }
+  // Derived from only two manually cropped MIDI screenshots; do not use these bounds for live interaction.
+  const words = input.words.filter(word => word.text === 'MIDI' &&
+    word.x / input.width >= 0.15 && (word.x + word.width) / input.width <= 0.65 &&
+    word.y / input.height >= 0.12 && (word.y + word.height) / input.height <= 0.28);
+  if (words.length !== 1) return reject('no_unique_header_candidate');
+  return { candidate: 'midi_header_text_only', reason: 'ocr_and_geometry_do_not_verify_dialog_type',
+    verified: false, authorized: false };
+}
