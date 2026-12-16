@@ -8,6 +8,30 @@ namespace CubaseCompleteMcp.Tests;
 public sealed class G02TargetSafetyTests
 {
     [Fact]
+    public async Task TGT00_TrackListExposesRawObjectNameWithoutTypingOrWriting()
+    {
+        using var harness = new ControllerHarness();
+        var midi = harness.Driver.AddChannel("Candidate");
+        midi.DirectUniqueName = "MidiChannel";
+        var other = harness.Driver.AddChannel("Unknown");
+        harness.Driver.Select(midi);
+
+        var list = await harness.SendAsync("track", new JsonObject { ["action"] = "list" });
+        Assert.Equal(ResultStatus.Ok, list.Status);
+        Assert.Equal(ExecutionState.NotApplicable, list.ExecutionState);
+        var channels = list.Data!["channels"]!.AsArray();
+        var candidate = channels.Single(node => node!["unique_id"]!.GetValue<string>() == midi.UniqueId)!;
+        var unknown = channels.Single(node => node!["unique_id"]!.GetValue<string>() == other.UniqueId)!;
+        Assert.Equal("MidiChannel", candidate["direct_unique_name"]!.GetValue<string>());
+        Assert.Null(unknown["direct_unique_name"]);
+        Assert.NotNull(candidate["handle"]);
+        Assert.Contains("not a verified track type", list.Data["note"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Equal(midi.UniqueId, list.Data["selected"]!["unique_id"]!.GetValue<string>());
+        Assert.Empty(harness.Driver.Writes);
+        Assert.Empty(harness.Ui.Actions);
+    }
+
+    [Fact]
     public async Task TGT01_HandleReadAndWriteAddressTheSameChannel()
     {
         using var harness = new ControllerHarness();

@@ -20,7 +20,10 @@ for (const [path, expected] of Object.entries(safety)) {
   assert.equal(createHash('sha256').update(readFileSync(join(source, path))).digest('hex'), expected, path);
 }
 assert.deepEqual(Object.keys(safety).filter(path => safety[path] !== historic[path]).sort(), [
+  'src/CubaseCompleteMcp.Broker/CubaseController.Reads.cs',
   'src/CubaseCompleteMcp.Broker/CubaseController.Workflows.cs',
+  'tests/CubaseCompleteMcp.Tests/Fakes/FakeHost.cs',
+  'tests/CubaseCompleteMcp.Tests/G02TargetSafetyTests.cs',
   'tests/CubaseCompleteMcp.Tests/G04WorkflowTests.cs',
 ]);
 

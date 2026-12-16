@@ -10,6 +10,7 @@ public sealed class FakeChannel(string uniqueId, long runtimeId, string title, i
     public string UniqueId { get; set; } = uniqueId;
     public long RuntimeId { get; set; } = runtimeId;
     public string Title { get; set; } = title;
+    public string? DirectUniqueName { get; set; }
     public int BankIndex { get; set; } = bankIndex;
     public Dictionary<string, double> Parameters { get; } = new(StringComparer.Ordinal)
     {
@@ -135,7 +136,8 @@ public sealed class FakeDriver : ICubaseDriver
     private JsonObject Identity(FakeChannel channel) => new()
     {
         ["bank_index"] = channel.BankIndex, ["unique_id"] = channel.UniqueId, ["runtime_id"] = channel.RuntimeId,
-        ["title"] = channel.Title, ["object_id"] = 10_000 + channel.BankIndex * 10, ["kind"] = "mixer_channel"
+        ["title"] = channel.Title, ["object_id"] = 10_000 + channel.BankIndex * 10, ["kind"] = "mixer_channel",
+        ["channel_type"] = channel.DirectUniqueName
     };
 
     private JsonObject SelectedJson()

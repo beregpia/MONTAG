@@ -101,7 +101,14 @@ public sealed partial class CubaseController
         {
             var identity = ChannelIdentity(node);
             var handle = _targets.Issue(session, epochs, identity);
-            channels.Add(handle.ToPublicJson());
+            var publicChannel = handle.ToPublicJson();
+            // This is the host's raw getObjectUniqueName, not an independently verified track type.
+            // Preserve it only as read-only diagnostic evidence; it must never authorize a write.
+            if (node?["channel_type"] is JsonValue raw && raw.TryGetValue<string>(out var uniqueName))
+                publicChannel["direct_unique_name"] = uniqueName;
+            else
+                publicChannel["direct_unique_name"] = null;
+            channels.Add(publicChannel);
         }
         var selected = SelectedIdentity(reply.Data?["selected"]);
         var data = new JsonObject
@@ -113,7 +120,7 @@ public sealed partial class CubaseController
             ["truncated"] = reply.Data?["bank_truncated"]?.DeepClone(),
             ["channels"] = channels,
             ["selected"] = selected.HasStableIdentity ? _targets.Issue(session, epochs, selected).ToPublicJson() : null,
-            ["note"] = "Channels are the VST Mixer channels read through DirectAccess. bank_index is the channel's current position in the mixer (an address, not an identity). Handles bind the unique ID and mixer object ID and expire after 5 minutes or on a driver/project change."
+            ["note"] = "Channels are the VST Mixer channels read through DirectAccess. direct_unique_name is the host's raw object name, not a verified track type or proof of creation. bank_index is the channel's current position in the mixer (an address, not an identity). Handles bind the unique ID and mixer object ID and expire after 5 minutes or on a driver/project change."
         };
         return BrokerResponse.Success(request.Id, data, "midi_remote.mixer_bank", true, sessionRevision: reply.Revision,
             executionState: ExecutionState.NotApplicable);
