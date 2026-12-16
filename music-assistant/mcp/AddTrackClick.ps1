@@ -45,9 +45,9 @@ public static class MontagSingleClick {
 }
 # Отдельное явное согласие человека, не постоянное разрешение модели.
 # Диалог сам закрывается через 45 секунд; Enter и Escape выбирают отказ.
-function Confirm-MontagGuidedClick {
+function Confirm-MontagGuidedClick([bool]$testOnly) {
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'MONTAG — разрешить одно нажатие?'
+    $form.Text = if ($testOnly) { 'MONTAG — проверка окна, без нажатий' } else { 'MONTAG — разрешить одно нажатие?' }
     $form.StartPosition = 'CenterScreen'
     $form.Size = New-Object System.Drawing.Size(660, 290)
     $form.MinimizeBox = $false; $form.MaximizeBox = $false
@@ -55,7 +55,11 @@ function Confirm-MontagGuidedClick {
     $form.TopMost = $true
     $form.Font = New-Object System.Drawing.Font('Segoe UI', 10)
     $label = New-Object System.Windows.Forms.Label
-    $label.Text = 'Одна попытка изменит проект Cubase. Вы лично проверили новый пустой тестовый проект, открытый диалог инструментального трека, Nexus, MIDI «Не подключен», количество 1 и нужное имя? Если да, нажмите «Да, одна попытка», затем за 10 секунд наведите курсор на слова «Добавить трек», не нажимая. При сомнениях выберите «Нет». Окно закроется через 45 секунд.'
+    $label.Text = if ($testOnly) {
+        'Это проверка окна подтверждения. Cubase не управляется, дорожки не создаются и нажатия в Cubase не отправляются. Пожалуйста, нажмите «Нет». Окно закроется автоматически через 45 секунд.'
+    } else {
+        'Одна попытка изменит проект Cubase. Вы лично проверили новый пустой тестовый проект, открытый диалог инструментального трека, Nexus, MIDI «Не подключен», количество 1 и нужное имя? Если да, нажмите «Да, одна попытка», затем за 10 секунд наведите курсор на слова «Добавить трек», не нажимая. При сомнениях выберите «Нет». Окно закроется через 45 секунд.'
+    }
     $label.SetBounds(15, 15, 615, 145)
     $yes = New-Object System.Windows.Forms.Button
     $yes.Text = 'Да, одна попытка'; $yes.SetBounds(310, 180, 150, 34)
@@ -67,10 +71,21 @@ function Confirm-MontagGuidedClick {
     $form.AcceptButton = $no; $form.CancelButton = $no
     $timer = New-Object System.Windows.Forms.Timer
     $timer.Interval = 45000
-    $timer.Add_Tick({ $timer.Stop(); $form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel; $form.Close() })
+    $state = @{ shown = $false; timedOut = $false }
+    $shownHandler = { $state.shown = $true }.GetNewClosure()
+    $timeoutHandler = { $state.timedOut = $true; $timer.Stop(); $form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel; $form.Close() }.GetNewClosure()
+    $form.Add_Shown($shownHandler)
+    $timer.Add_Tick($timeoutHandler)
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
     try {
         $timer.Start()
-        return ($form.ShowDialog() -eq [System.Windows.Forms.DialogResult]::Yes)
+        $result = $form.ShowDialog()
+        return @{
+            approved = ($result -eq [System.Windows.Forms.DialogResult]::Yes)
+            shown = [bool]$state.shown; timedOut = [bool]$state.timedOut
+            result = [string]$result; elapsedMilliseconds = $clock.ElapsedMilliseconds
+            userInteractive = [System.Environment]::UserInteractive
+        }
     } finally {
         $timer.Stop(); $timer.Dispose(); $form.Dispose()
     }

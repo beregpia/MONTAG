@@ -115,11 +115,11 @@ $tools = @(
     },
     @{
         name = 'cubase_confirm_add_track'
-        description = 'ЭКСПЕРИМЕНТ: только для пустого тестового проекта. Пользователь вручную проверяет открытый диалог инструментальной дорожки Nexus, MIDI Не подключен, количество 1 и имя. Guided последовательно проверяет экран, запрашивает отдельное разрешение Windows и повторяет проверку перед одним кликом. Prepare и click — прежний вариант с одноразовым token. Пользователь наводит курсор на текст кнопки Добавить трек. Возможен ошибочный клик; результат нужно проверить вручную, повторять нельзя.'
+        description = 'ЭКСПЕРИМЕНТ: только для пустого тестового проекта. Пользователь вручную проверяет открытый диалог инструментальной дорожки Nexus, MIDI Не подключен, количество 1 и имя. approval_window_test только проверяет окно подтверждения без управления Cubase. Guided последовательно проверяет экран, запрашивает отдельное разрешение Windows и повторяет проверку перед одним кликом. Prepare и click — прежний вариант с одноразовым token. Пользователь наводит курсор на текст кнопки Добавить трек. Возможен ошибочный клик; результат нужно проверить вручную, повторять нельзя.'
         annotations = @{ readOnlyHint = $false; destructiveHint = $true; idempotentHint = $false; openWorldHint = $false }
         inputSchema = @{ type = 'object'; properties = @{
-            mode = @{ type = 'string'; enum = @('prepare','click','guided') }
-            confirm = @{ type = 'string'; enum = @('PREVIEW_TEST_TRACK_DIALOG','ONE_CLICK_TEST_TRACK','GUIDED_SINGLE_TEST_TRACK') }
+            mode = @{ type = 'string'; enum = @('prepare','click','guided','approval_window_test') }
+            confirm = @{ type = 'string'; enum = @('PREVIEW_TEST_TRACK_DIALOG','ONE_CLICK_TEST_TRACK','GUIDED_SINGLE_TEST_TRACK','TEST_APPROVAL_WINDOW_ONLY') }
             token = @{ type = 'string'; maxLength = 32; description = 'Одноразовый token из успешного prepare; только для click.' }
         }; required = @('mode','confirm'); additionalProperties = $false }
     },
@@ -193,6 +193,14 @@ while ($null -ne ($line = $reader.ReadLine())) {
                                 $preview.expiresInSeconds = 300
                             }
                             Tool-Text $id $preview
+                        } elseif ($toolArgs.mode -ceq 'approval_window_test' -and $toolArgs.confirm -ceq 'TEST_APPROVAL_WINDOW_ONLY' -and $n -eq 2) {
+                            # Без захвата экрана, OCR, токена, курсора и отправки событий Cubase.
+                            $script:montagClickToken = $null
+                            . (Join-Path $PSScriptRoot 'ScreenOcr.ps1')
+                            . (Join-Path $PSScriptRoot 'AddTrackClick.ps1')
+                            Initialize-MontagScreenOcr
+                            $dialogTest = Confirm-MontagGuidedClick $true
+                            Tool-Text $id @{ status = 'dialog_test_complete'; clickAttempted = $false; confirmation = $dialogTest }
                         } elseif ($toolArgs.mode -ceq 'guided' -and $toolArgs.confirm -ceq 'GUIDED_SINGLE_TEST_TRACK' -and $n -eq 2) {
                             # Весь процесс в одном вызове: никакой токен между вызовами не переносится.
                             $script:montagClickToken = $null
@@ -200,7 +208,8 @@ while ($null -ne ($line = $reader.ReadLine())) {
                             . (Join-Path $PSScriptRoot 'AddTrackClick.ps1')
                             $preview = Test-MontagClickTarget $false
                             if ($preview.status -ne 'ready_for_confirmation') { Tool-Text $id $preview; break }
-                            if (-not (Confirm-MontagGuidedClick)) { Tool-Text $id @{ status = 'cancelled'; clickAttempted = $false }; break }
+                            $consent = Confirm-MontagGuidedClick $false
+                            if ($consent.approved -ne $true) { Tool-Text $id @{ status = 'cancelled'; clickAttempted = $false; confirmation = $consent }; break }
                             Tool-Text $id (Test-MontagClickTarget $true)
                         } elseif ($toolArgs.mode -ceq 'click' -and $toolArgs.confirm -ceq 'ONE_CLICK_TEST_TRACK' -and $n -eq 3 -and $toolArgs.token -is [string]) {
                             $valid = $null -ne $script:montagClickToken -and $toolArgs.token -ceq $script:montagClickToken -and [datetime]::UtcNow -lt $script:montagClickExpires
@@ -234,7 +243,8 @@ while ($null -ne ($line = $reader.ReadLine())) {
         }
     } catch {
         # Не отдаём клиенту пути файлов или конфиденциальные технические подробности.
-        if ($request.method -eq 'tools/call' -and $request.params.name -eq 'cubase_confirm_add_track') { $script:montagClickToken = $null; Tool-Text $id @{ status = 'uncertain'; trackCreatedVerified = $false; error = 'Попытка прервана или ответ потерян. Если был запрошен click, не повторяйте: проверьте Cubase вручную.' } $true }
+        if ($request.method -eq 'tools/call' -and $request.params.name -eq 'cubase_confirm_add_track' -and $request.params.arguments.mode -ceq 'approval_window_test') { Tool-Text $id @{ status = 'diagnostic_error'; clickAttempted = $false; error = 'Окно проверки не удалось открыть.' } $true }
+        elseif ($request.method -eq 'tools/call' -and $request.params.name -eq 'cubase_confirm_add_track') { $script:montagClickToken = $null; Tool-Text $id @{ status = 'uncertain'; trackCreatedVerified = $false; error = 'Попытка прервана или ответ потерян. Если был запрошен click или guided, не повторяйте: проверьте Cubase вручную.' } $true }
         elseif ($request.method -eq 'tools/call' -and $request.params.name -eq 'cubase_visible_text_probe') { Tool-Text $id @{ error = 'Не удалось сделать снимок или выполнить OCR Windows.'; details = 'Проверьте открытое окно Cubase и доступность распознавания текста Windows.' } $true }
         elseif ($request.method -eq 'tools/call') { Tool-Text $id @{ error = 'Не удалось выполнить локальную проверку Windows.'; details = 'Проверьте, что сервер запущен на Windows и порты доступны.' } $true }
         else { Error-Reply $id -32603 'Internal error' }
