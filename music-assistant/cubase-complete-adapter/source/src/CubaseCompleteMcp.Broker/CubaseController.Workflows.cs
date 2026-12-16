@@ -50,72 +50,16 @@ public sealed partial class CubaseController
 
     // ---- W1: tracks ----------------------------------------------------------------------------------------
 
-    private async Task<BrokerResponse> TrackCreateAsync(ExecutionContext context, CancellationToken cancellationToken)
+    // Fail closed until the dialog controls, track type and creation causality can be verified reliably.
+    // In particular, a changed mixer bank is not proof that this operation created a track. Never dispatch,
+    // type, submit or rename a candidate from this entry point while those guarantees are unavailable.
+    private Task<BrokerResponse> TrackCreateAsync(ExecutionContext context, CancellationToken cancellationToken)
     {
-        var name = context.Operation.Arguments["name"]!.GetValue<string>();
-        var type = context.Plan.Targets["track_type"]!.GetValue<string>();
         var log = new WorkflowLog();
-        var beforeIds = context.Plan.BeforeChannelIds.ToHashSet(StringComparer.Ordinal);
-        if (!context.BeforeDispatch()) return ApprovalRace(context);
-        var reply = await DispatchCommandOnceAsync(context, new JsonObject { ["id"] = context.Plan.Command!.Id }, log, cancellationToken).ConfigureAwait(false);
-        if (!reply.Ok) return DriverFailure(context.Request, reply);
-
-        var dialog = await _ui.WaitForDialogAsync(DialogKinds.AddTrack, _timings.DialogStage, cancellationToken).ConfigureAwait(false);
-        if (dialog is not null)
-        {
-            log.Add("add_track_dialog_found", new JsonObject { ["title"] = dialog.Title });
-            var filled = await _ui.FillAddTrackDialogAsync(dialog, name, cancellationToken).ConfigureAwait(false);
-            log.Add(filled.Ok ? "add_track_dialog_submitted" : "add_track_dialog_failed", filled.Evidence);
-            if (!filled.Ok)
-                return WorkflowResult(context, ResultStatus.Unverified, ExecutionState.Unknown, new JsonObject(), log,
-                    "command+ui", filled.ErrorCode, filled.Message + " The owned Add Track dialog was left open for the user; nothing else was pressed.");
-        }
-        else
-        {
-            log.Add("no_add_track_dialog");
-        }
-
-        JsonNode? created = null;
-        var outcome = await PostconditionVerifier.ObserveAsync(async token =>
-        {
-            var channels = await ReadChannelsAsync(token).ConfigureAwait(false);
-            var added = channels.Where(node => !beforeIds.Contains(node?["unique_id"]?.GetValue<string>() ?? string.Empty)).ToArray();
-            created = added.Length == 1 ? added[0]!.DeepClone() : null;
-            return new Observation(added.Length == 1, new JsonObject
-            {
-                ["new_channels"] = new JsonArray(added.Select(node => node?.DeepClone()).ToArray())
-            }, "driver.track.list");
-        }, _timings.TrackAndPlugin, cancellationToken).ConfigureAwait(false);
-        var data = new JsonObject { ["track_type"] = type, ["requested_name"] = name, ["observation"] = outcome.ToJson(null, "exactly one new channel identity") };
-        if (!outcome.Verified)
-        {
-            var message = type is "marker" or "folder" or "tempo" or "signature" or "arranger" or "chord" or "video"
-                ? $"A {type} track is not a mixer channel, so its creation cannot be observed through the mixer bank."
-                : "No single new mixer channel was observed after the Add Track command. It was not sent again.";
-            return WorkflowResult(context, ResultStatus.Unverified, ExecutionState.Unknown, data, log, "command+ui+track_list",
-                ErrorCodes.PostconditionTimeout, message);
-        }
-        log.Add("new_channel_observed", created as JsonObject);
-        var identity = ChannelIdentity(created);
-        data["created"] = identity.ToJson();
-        data["target_handle"] = _targets.Issue(context.Session, CurrentEpochs(), identity).Handle;
-        if (string.Equals(identity.Title, name, StringComparison.Ordinal))
-        {
-            log.Add("name_verified");
-            return WorkflowResult(context, ResultStatus.Ok, ExecutionState.Applied, data, log, "command+ui+track_list");
-        }
-
-        // Cubase created the track without taking the name from a dialog; rename the new track while it is selected.
-        var selected = await ReadSelectedAsync(cancellationToken).ConfigureAwait(false);
-        if (!selected.SameObjectAs(identity with { Kind = TargetKinds.SelectedTrack }))
-            return WorkflowResult(context, ResultStatus.Unverified, ExecutionState.Applied, data, log, "command+ui+track_list",
-                ErrorCodes.TargetNotSelected, "The track was created, but it is not the selected track, so it was not renamed.");
-        var rename = await RenameSelectedAsync(context, identity, name, log, cancellationToken).ConfigureAwait(false);
-        data["rename"] = rename.Evidence;
-        return rename.Ok
-            ? WorkflowResult(context, ResultStatus.Ok, ExecutionState.Applied, data, log, "command+ui+track_list")
-            : WorkflowResult(context, ResultStatus.Unverified, ExecutionState.Applied, data, log, "command+ui+track_list",
-                rename.ErrorCode, "The track was created, but its name could not be verified: " + rename.Message);
+        log.Add("track_create_disabled");
+        return Task.FromResult(WorkflowResult(context, ResultStatus.Unsupported, ExecutionState.NotStarted,
+            new JsonObject(), log, "safety_policy", "TRACK_CREATE_DISABLED",
+            "Track creation is disabled in this experimental broker: dialog safety and creation cannot be verified. No creation or rename was sent by this request."));
     }
 
     private async Task<BrokerResponse> TrackRenameAsync(ExecutionContext context, CancellationToken cancellationToken)

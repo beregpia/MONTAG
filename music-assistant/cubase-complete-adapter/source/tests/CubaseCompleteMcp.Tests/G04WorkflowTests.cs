@@ -35,22 +35,79 @@ public sealed class G04WorkflowTests
         return directory;
     }
 
-    [Fact]
-    public async Task WFL01_CreateDeliversNameAndObservesTheNewTarget_RenameTouchesOnlyThePlannedTrack()
+    [Theory]
+    [InlineData("midi")]
+    [InlineData("instrument")]
+    [InlineData("audio")]
+    [InlineData("marker")]
+    public async Task WFL01_CreateFailsClosedWithoutWritesOrUiInput(string trackType)
     {
         using var harness = new ControllerHarness();
         var existing = harness.Driver.AddChannel("Existing");
+        harness.Driver.Select(existing);
         harness.Ui.AvailableDialogs.Add(DialogKinds.AddTrack);
-        string? typedName = null;
-        harness.Ui.OnFillAddTrack = name => { typedName = name; harness.Driver.Select(harness.Driver.AddChannel(name)); return true; };
-        var create = await harness.SendAsync("track", new JsonObject { ["action"] = "create", ["track_type"] = "midi", ["name"] = "Lead 한글" });
-        Assert.Equal(ResultStatus.Ok, create.Status);
-        Assert.Equal("Lead 한글", typedName);
-        Assert.Equal("Lead 한글", create.Data!["created"]!["title"]!.GetValue<string>());
-        Assert.StartsWith("tgt_", create.Data["target_handle"]!.GetValue<string>(), StringComparison.Ordinal);
-        Assert.Equal("Existing", existing.Title);
+        harness.Ui.OnFillAddTrack = name => { harness.Driver.Select(harness.Driver.AddChannel(name)); return true; };
+        harness.Ui.OnRenameText = name => { existing.Title = name; return true; };
 
-        var created = harness.Driver.Channels.Last();
+        var create = await harness.SendAsync("track", new JsonObject { ["action"] = "create", ["track_type"] = trackType, ["name"] = "Lead 한글" });
+        Assert.Equal(ResultStatus.Unsupported, create.Status);
+        Assert.Equal(ExecutionState.NotStarted, create.ExecutionState);
+        Assert.Equal("TRACK_CREATE_DISABLED", create.Error!.Code);
+        Assert.Empty(harness.Driver.Writes);
+        Assert.Empty(harness.Ui.Actions);
+        Assert.Single(harness.Driver.Channels);
+        Assert.Equal("Existing", existing.Title);
+        Assert.Equal(existing.UniqueId, harness.Driver.SelectedUniqueId);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(64)]
+    public async Task WFL01_CreateStaysDisabledForEmptyOrTruncatedBankAndRepeatedRequest(int channelCount)
+    {
+        using var harness = new ControllerHarness();
+        for (var i = 0; i < channelCount; i++) harness.Driver.AddChannel("Channel " + i);
+        var args = new JsonObject { ["action"] = "create", ["track_type"] = "midi", ["name"] = "Same Name" };
+        var operationId = Guid.NewGuid().ToString();
+        for (var i = 0; i < 2; i++)
+        {
+            var result = await harness.SendAsync("track", (JsonObject)args.DeepClone(), operationId: operationId);
+            Assert.Equal(ResultStatus.Unsupported, result.Status);
+            Assert.Equal(ExecutionState.NotStarted, result.ExecutionState);
+            Assert.Equal("TRACK_CREATE_DISABLED", result.Error!.Code);
+        }
+        Assert.Equal(channelCount, harness.Driver.Channels.Count);
+        Assert.Empty(harness.Driver.Writes);
+        Assert.Empty(harness.Ui.Actions);
+    }
+
+    [Fact]
+    public async Task WFL01_CreateInBatchDoesNotDispatchOrType()
+    {
+        using var harness = new ControllerHarness();
+        var batch = new JsonObject
+        {
+            ["operations"] = new JsonArray(new JsonObject
+            {
+                ["id"] = "create", ["operation"] = "track",
+                ["arguments"] = new JsonObject { ["action"] = "create", ["track_type"] = "midi", ["name"] = "Test" }
+            })
+        };
+        var result = await harness.SendAsync("batch", batch);
+        Assert.NotEqual(ResultStatus.Ok, result.Status);
+        Assert.Equal(ExecutionState.NotStarted, result.ExecutionState);
+        Assert.Equal(0, result.Data!["dispatched_count"]!.GetValue<int>());
+        Assert.Empty(harness.Driver.Writes);
+        Assert.Empty(harness.Ui.Actions);
+    }
+
+    [Fact]
+    public async Task WFL01_ExplicitRenameTouchesOnlyThePlannedTrack()
+    {
+        using var harness = new ControllerHarness();
+        var existing = harness.Driver.AddChannel("Existing");
+        var created = harness.Driver.AddChannel("Lead 한글");
+        harness.Driver.Select(created);
         harness.Ui.OnRenameText = name => { harness.Driver.Channels.First(c => c.UniqueId == harness.Driver.SelectedUniqueId).Title = name; return true; };
         var rename = await harness.SendAsync("track", new JsonObject { ["action"] = "rename", ["target_scope"] = "selected", ["name"] = "Lead 2" });
         Assert.Equal(ResultStatus.Ok, rename.Status);
@@ -72,9 +129,6 @@ public sealed class G04WorkflowTests
         Assert.Equal("Existing", existing.Title);
         var controlCharacter = await harness.SendAsync("track", new JsonObject { ["action"] = "create", ["track_type"] = "midi", ["name"] = "bad\u0007" });
         Assert.Equal(ErrorCodes.InvalidArgument, controlCharacter.Error!.Code);
-
-        var noDialog = await harness.SendAsync("track", new JsonObject { ["action"] = "create", ["track_type"] = "instrument", ["name"] = "Ghost" });
-        Assert.Equal(ResultStatus.Unverified, noDialog.Status); // the command alone is never reported as a created track
     }
 
     [Fact]
