@@ -1,6 +1,24 @@
+using System.Security.Cryptography;
 using System.Text;
 using System.Xml;
 using CubaseCompleteMcp.Core;
+
+if (args.Length > 0)
+{
+    if (args.Length != 2 || args[0] != "--inspect")
+        throw new ArgumentException("Usage: no arguments for synthetic tests, or --inspect <file>.");
+    var beforeHash = SHA256.HashData(File.ReadAllBytes(args[1]));
+    var inspected = KeyCommandCatalog.Load(args[1]);
+    var afterHash = SHA256.HashData(File.ReadAllBytes(args[1]));
+    if (!beforeHash.SequenceEqual(afterHash))
+        throw new IOException("The input changed during inspection; results are not valid.");
+    Console.WriteLine("Inspection complete (read only).");
+    Console.WriteLine($"Commands retained: {inspected.Commands.Count}");
+    Console.WriteLine($"Categories retained: {inspected.CategoryCount}");
+    Console.WriteLine($"Ambiguous names omitted: {inspected.OmittedEntityNames}");
+    Console.WriteLine("Original file hash unchanged during inspection.");
+    return;
+}
 
 var directory = Path.Combine(Path.GetTempPath(), "montag-keycommands-test-" + Guid.NewGuid().ToString("N"));
 Directory.CreateDirectory(directory);
