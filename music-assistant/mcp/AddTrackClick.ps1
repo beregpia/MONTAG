@@ -43,6 +43,38 @@ public static class MontagSingleClick {
 '@
     }
 }
+# Отдельное явное согласие человека, не постоянное разрешение модели.
+# Диалог сам закрывается через 45 секунд; Enter и Escape выбирают отказ.
+function Confirm-MontagGuidedClick {
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = 'MONTAG — разрешить одно нажатие?'
+    $form.StartPosition = 'CenterScreen'
+    $form.Size = New-Object System.Drawing.Size(660, 290)
+    $form.MinimizeBox = $false; $form.MaximizeBox = $false
+    $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedDialog
+    $form.TopMost = $true
+    $form.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+    $label = New-Object System.Windows.Forms.Label
+    $label.Text = 'Одна попытка изменит проект Cubase. Вы лично проверили новый пустой тестовый проект, открытый диалог инструментального трека, Nexus, MIDI «Не подключен», количество 1 и нужное имя? Если да, нажмите «Да, одна попытка», затем за 10 секунд наведите курсор на слова «Добавить трек», не нажимая. При сомнениях выберите «Нет». Окно закроется через 45 секунд.'
+    $label.SetBounds(15, 15, 615, 145)
+    $yes = New-Object System.Windows.Forms.Button
+    $yes.Text = 'Да, одна попытка'; $yes.SetBounds(310, 180, 150, 34)
+    $yes.DialogResult = [System.Windows.Forms.DialogResult]::Yes
+    $no = New-Object System.Windows.Forms.Button
+    $no.Text = 'Нет'; $no.SetBounds(475, 180, 130, 34)
+    $no.DialogResult = [System.Windows.Forms.DialogResult]::No
+    $form.Controls.Add($label); $form.Controls.Add($yes); $form.Controls.Add($no)
+    $form.AcceptButton = $no; $form.CancelButton = $no
+    $timer = New-Object System.Windows.Forms.Timer
+    $timer.Interval = 45000
+    $timer.Add_Tick({ $timer.Stop(); $form.DialogResult = [System.Windows.Forms.DialogResult]::Cancel; $form.Close() })
+    try {
+        $timer.Start()
+        return ($form.ShowDialog() -eq [System.Windows.Forms.DialogResult]::Yes)
+    } finally {
+        $timer.Stop(); $timer.Dispose(); $form.Dispose()
+    }
+}
 function Get-MontagRussianOcr([System.Drawing.Bitmap]$image) {
     Add-Type -AssemblyName System.Runtime.WindowsRuntime
     [void][Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]

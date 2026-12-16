@@ -115,11 +115,11 @@ $tools = @(
     },
     @{
         name = 'cubase_confirm_add_track'
-        description = 'ЭКСПЕРИМЕНТ: только для пустого тестового проекта. Пользователь вручную проверяет открытый диалог инструментальной дорожки Nexus, MIDI Не подключен, количество 1 и имя. Prepare читает экран, создаёт одноразовый token без клика; click требует token и отдельного подтверждения в Windows. Пользователь наводит курсор на текст кнопки Добавить трек. Возможен ошибочный клик; результат нужно проверить вручную, повторять нельзя.'
+        description = 'ЭКСПЕРИМЕНТ: только для пустого тестового проекта. Пользователь вручную проверяет открытый диалог инструментальной дорожки Nexus, MIDI Не подключен, количество 1 и имя. Guided последовательно проверяет экран, запрашивает отдельное разрешение Windows и повторяет проверку перед одним кликом. Prepare и click — прежний вариант с одноразовым token. Пользователь наводит курсор на текст кнопки Добавить трек. Возможен ошибочный клик; результат нужно проверить вручную, повторять нельзя.'
         annotations = @{ readOnlyHint = $false; destructiveHint = $true; idempotentHint = $false; openWorldHint = $false }
         inputSchema = @{ type = 'object'; properties = @{
-            mode = @{ type = 'string'; enum = @('prepare','click') }
-            confirm = @{ type = 'string'; enum = @('PREVIEW_TEST_TRACK_DIALOG','ONE_CLICK_TEST_TRACK') }
+            mode = @{ type = 'string'; enum = @('prepare','click','guided') }
+            confirm = @{ type = 'string'; enum = @('PREVIEW_TEST_TRACK_DIALOG','ONE_CLICK_TEST_TRACK','GUIDED_SINGLE_TEST_TRACK') }
             token = @{ type = 'string'; maxLength = 32; description = 'Одноразовый token из успешного prepare; только для click.' }
         }; required = @('mode','confirm'); additionalProperties = $false }
     },
@@ -193,6 +193,15 @@ while ($null -ne ($line = $reader.ReadLine())) {
                                 $preview.expiresInSeconds = 300
                             }
                             Tool-Text $id $preview
+                        } elseif ($toolArgs.mode -ceq 'guided' -and $toolArgs.confirm -ceq 'GUIDED_SINGLE_TEST_TRACK' -and $n -eq 2) {
+                            # Весь процесс в одном вызове: никакой токен между вызовами не переносится.
+                            $script:montagClickToken = $null
+                            . (Join-Path $PSScriptRoot 'ScreenOcr.ps1')
+                            . (Join-Path $PSScriptRoot 'AddTrackClick.ps1')
+                            $preview = Test-MontagClickTarget $false
+                            if ($preview.status -ne 'ready_for_confirmation') { Tool-Text $id $preview; break }
+                            if (-not (Confirm-MontagGuidedClick)) { Tool-Text $id @{ status = 'cancelled'; clickAttempted = $false }; break }
+                            Tool-Text $id (Test-MontagClickTarget $true)
                         } elseif ($toolArgs.mode -ceq 'click' -and $toolArgs.confirm -ceq 'ONE_CLICK_TEST_TRACK' -and $n -eq 3 -and $toolArgs.token -is [string]) {
                             $valid = $null -ne $script:montagClickToken -and $toolArgs.token -ceq $script:montagClickToken -and [datetime]::UtcNow -lt $script:montagClickExpires
                             $script:montagClickToken = $null

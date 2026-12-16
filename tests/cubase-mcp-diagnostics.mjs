@@ -89,6 +89,8 @@ test('живой MCP-протокол и вызовы в Windows', { skip: proce
     assert.equal(vstRefused.error.code, -32602);
     const screenRefused = await rpc(8, 'tools/call', { name: 'cubase_visible_text_probe', arguments: { text: 'MONTAG_TEST_NEXUS' } });
     assert.equal(screenRefused.error.code, -32602);
+    const guidedRefused = await rpc(10, 'tools/call', { name: 'cubase_confirm_add_track', arguments: { mode: 'guided' } });
+    assert.equal(guidedRefused.error.code, -32602);
     const clickRefused = await rpc(9, 'tools/call', { name: 'cubase_confirm_add_track', arguments: { mode: 'click', confirm: 'ONE_CLICK_TEST_TRACK', token: 'bad' } });
     assert.equal(JSON.parse(clickRefused.result.content[0].text).clickAttempted, false);
     const bad = await rpc(6, 'tools/call', { name: 'unknown', arguments: {} });
@@ -224,6 +226,14 @@ test('Клик ограничен двухфазной проверкой, по�
   assert.doesNotMatch(script, /(?<!\r)\n/);
   assert.match(src, /PREVIEW_TEST_TRACK_DIALOG/);
   assert.match(src, /ONE_CLICK_TEST_TRACK/);
+  assert.match(src, /GUIDED_SINGLE_TEST_TRACK/);
+  const guided = src.split("$toolArgs.mode -ceq 'guided'")[1].split("$toolArgs.mode -ceq 'click'")[0];
+  assert.ok(guided.indexOf('Test-MontagClickTarget $false') < guided.indexOf('Confirm-MontagGuidedClick'));
+  assert.ok(guided.indexOf('Confirm-MontagGuidedClick') < guided.indexOf('Test-MontagClickTarget $true'));
+  assert.match(guided, /preview.status -ne 'ready_for_confirmation'/);
+  assert.match(script, /timer.Interval = 45000/);
+  assert.match(script, /form.AcceptButton = \$no/);
+  assert.match(script, /form.CancelButton = \$no/);
   assert.match(src, /montagClickToken = \$null/);
   assert.match(src, /MessageBoxDefaultButton\]::Button2/);
   assert.match(src, /Test-MontagClickTarget \$false/);
