@@ -75,7 +75,7 @@ test('живой MCP-протокол и вызовы в Windows', { skip: proce
     assert.equal(init.result.serverInfo.name, 'montag-cubase-diagnostics');
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
     const list = await rpc(2, 'tools/list');
-    assert.deepEqual(list.result.tools.map(t => t.name).sort(), ['cubase_confirm_add_track', 'cubase_process_status', 'cubase_visible_text_probe', 'midi_port_inventory', 'midi_remote_probe', 'vst_plugin_inventory']);
+    assert.deepEqual(list.result.tools.map(t => t.name).sort(), ['cubase_confirm_add_track', 'cubase_local_confirmation_link_test', 'cubase_process_status', 'cubase_visible_text_probe', 'midi_port_inventory', 'midi_remote_probe', 'vst_plugin_inventory']);
     for (const [id, name] of [[3, 'cubase_process_status'], [4, 'midi_port_inventory']]) {
       const response = await rpc(id, 'tools/call', { name, arguments: {} });
       assert.equal(response.result.isError, false);
@@ -91,6 +91,8 @@ test('живой MCP-протокол и вызовы в Windows', { skip: proce
     assert.equal(screenRefused.error.code, -32602);
     const windowTestRefused = await rpc(11, 'tools/call', { name: 'cubase_confirm_add_track', arguments: { mode: 'approval_window_test' } });
     assert.equal(windowTestRefused.error.code, -32602);
+    const linkRefused = await rpc(12, 'tools/call', { name: 'cubase_local_confirmation_link_test', arguments: {} });
+    assert.equal(linkRefused.error.code, -32602);
     const guidedRefused = await rpc(10, 'tools/call', { name: 'cubase_confirm_add_track', arguments: { mode: 'guided' } });
     assert.equal(guidedRefused.error.code, -32602);
     const clickRefused = await rpc(9, 'tools/call', { name: 'cubase_confirm_add_track', arguments: { mode: 'click', confirm: 'ONE_CLICK_TEST_TRACK', token: 'bad' } });
@@ -221,42 +223,34 @@ test('Экранная OCR-проба ограничена согласием, �
 });
 
 
-test('Клик ограничен двухфазной проверкой, подтверждением Windows и одним mouse-down', () => {
+test('Нажатия Cubase отключены, а отдельная локальная проверка не управляет мышью', () => {
   const bytes = readFileSync(new URL('../music-assistant/mcp/AddTrackClick.ps1', import.meta.url));
-  assert.deepEqual([...bytes.subarray(0,3)], [239,187,191]);
-  const script = bytes.subarray(3).toString('utf8');
-  assert.doesNotMatch(script, /(?<!\r)\n/);
-  assert.match(src, /PREVIEW_TEST_TRACK_DIALOG/);
-  assert.match(src, /ONE_CLICK_TEST_TRACK/);
-  assert.match(src, /GUIDED_SINGLE_TEST_TRACK/);
-  assert.match(src, /TEST_APPROVAL_WINDOW_ONLY/);
-  const windowTest = src.split("$toolArgs.mode -ceq 'approval_window_test'")[1].split("$toolArgs.mode -ceq 'guided'")[0];
-  assert.match(windowTest, /Confirm-MontagGuidedClick \$true/);
-  assert.doesNotMatch(windowTest, /Test-MontagClickTarget|ClickIfStable|Get-MontagScreenCapture/);
-  assert.match(windowTest, /clickAttempted = \$false/);
-  assert.match(script, /elapsedMilliseconds = \$clock.ElapsedMilliseconds/);
-  assert.match(script, /shown = \[bool\]\$state.shown/);
-  assert.match(script, /timedOut = \[bool\]\$state.timedOut/);
-  const guided = src.split("$toolArgs.mode -ceq 'guided'")[1].split("$toolArgs.mode -ceq 'click'")[0];
-  assert.ok(guided.indexOf('Test-MontagClickTarget $false') < guided.indexOf('Confirm-MontagGuidedClick'));
-  assert.ok(guided.indexOf('Confirm-MontagGuidedClick $false') < guided.indexOf('Test-MontagClickTarget $true'));
-  assert.match(guided, /consent.approved -ne \$true/);
-  assert.match(guided, /preview.status -ne 'ready_for_confirmation'/);
-  assert.match(script, /timer.Interval = 45000/);
-  assert.match(script, /form.AcceptButton = \$no/);
-  assert.match(script, /form.CancelButton = \$no/);
-  assert.match(src, /montagClickToken = \$null/);
-  assert.match(src, /MessageBoxDefaultButton\]::Button2/);
-  assert.match(src, /Test-MontagClickTarget \$false/);
-  assert.match(src, /Test-MontagClickTarget \$true/);
-  assert.match(script, /GetForegroundWindow\(\) != foreground/);
-  assert.match(script, /WindowFromPoint/);
-  assert.match(script, /hash -cne \$hash2/);
-  assert.match(script, /deadline\.ElapsedMilliseconds -gt 20000/);
-  assert.match(script, /\$matches -ne 1/);
-  assert.match(script, /if \(-not \$execute\) \{ return/);
-  assert.equal((script.match(/input\[0\]\.data\.mouse\.flags = 2/g) || []).length, 1);
-  assert.match(script, /release\[0\]\.data\.mouse\.flags = 4/);
-  assert.match(script, /trackCreatedVerified = \$false/);
-  assert.doesNotMatch(script, /SetCursorPos|SendKeys|mouse_event|Invoke-WebRequest|HttpClient|WriteAllText/i);
+  const guiBytes = readFileSync(new URL('../music-assistant/mcp/local-approval-test.ps1', import.meta.url));
+  const linkBytes = readFileSync(new URL('../music-assistant/mcp/LocalApprovalLink.ps1', import.meta.url));
+  const bat = readFileSync(new URL('../music-assistant/mcp/TEST-LOCAL-APPROVAL.bat', import.meta.url), 'utf8');
+  for (const data of [bytes, guiBytes, linkBytes]) {
+    assert.deepEqual([...data.subarray(0,3)], [239,187,191]);
+    assert.doesNotMatch(data.subarray(3).toString('utf8'), /(?<!\r)\n/);
+  }
+  assert.doesNotMatch(bat, /(?<!\r)\n/);
+  assert.match(bat, /%~dp0local-approval-test\.ps1/);
+  const gui = guiBytes.subarray(3).toString('utf8');
+  const link = linkBytes.subarray(3).toString('utf8');
+  const actionBranch = src.split("$toolArgs.mode -ceq 'guided'")[1].split("} else { Error-Reply")[0];
+  assert.match(actionBranch, /status = 'disabled'/);
+  assert.match(actionBranch, /clickAttempted = \$false/);
+  assert.doesNotMatch(actionBranch, /Test-MontagClickTarget|Confirm-MontagGuidedClick|SendInput/);
+  assert.doesNotMatch(src, /Test-MontagClickTarget \$true/);
+  assert.match(src, /TEST_LOCAL_CONFIRMATION_LINK/);
+  assert.match(src, /\$toolArgs.code -cnotmatch/);
+  assert.match(gui, /NamedPipeServerStream/);
+  assert.match(gui, /PipeSecurity/);
+  assert.match(gui, /identity.User/);
+  assert.match(gui, /300000/);
+  assert.match(gui, /45000/);
+  assert.match(link, /NamedPipeClientStream\('\.'/);
+  assert.match(link, /Connect\(5000\)/);
+  assert.match(link, /Wait\(50000\)/);
+  assert.match(link, /clickAttempted = \$false/);
+  assert.doesNotMatch(gui + link, /SendKeys|SendInput|SetCursorPos|mouse_event|Invoke-WebRequest|HttpClient|WriteAllText/i);
 });

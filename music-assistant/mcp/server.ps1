@@ -115,13 +115,21 @@ $tools = @(
     },
     @{
         name = 'cubase_confirm_add_track'
-        description = 'ЭКСПЕРИМЕНТ: только для пустого тестового проекта. Пользователь вручную проверяет открытый диалог инструментальной дорожки Nexus, MIDI Не подключен, количество 1 и имя. approval_window_test только проверяет окно подтверждения без управления Cubase. Guided последовательно проверяет экран, запрашивает отдельное разрешение Windows и повторяет проверку перед одним кликом. Prepare и click — прежний вариант с одноразовым token. Пользователь наводит курсор на текст кнопки Добавить трек. Возможен ошибочный клик; результат нужно проверить вручную, повторять нельзя.'
+        description = 'Действия guided и click временно отключены: окно подтверждения не было видно пользователю. Режим prepare только проверяет экран; approval_window_test только показывает диагностическое окно. Эта версия не отправляет кликов в Cubase.'
         annotations = @{ readOnlyHint = $false; destructiveHint = $true; idempotentHint = $false; openWorldHint = $false }
         inputSchema = @{ type = 'object'; properties = @{
             mode = @{ type = 'string'; enum = @('prepare','click','guided','approval_window_test') }
             confirm = @{ type = 'string'; enum = @('PREVIEW_TEST_TRACK_DIALOG','ONE_CLICK_TEST_TRACK','GUIDED_SINGLE_TEST_TRACK','TEST_APPROVAL_WINDOW_ONLY') }
             token = @{ type = 'string'; maxLength = 32; description = 'Одноразовый token из успешного prepare; только для click.' }
         }; required = @('mode','confirm'); additionalProperties = $false }
+    },
+    @{
+        name = 'cubase_local_confirmation_link_test'
+        description = 'С явного согласия проверить локальную связь с отдельно запущенным пользователем тестовым окном MONTAG. Окно только проверочное: не делает снимков, не отправляет кликов и не создаёт дорожек. Код действует для одного тестового окна; другие программы того же пользователя потенциально могут вмешаться.'
+        inputSchema = @{ type = 'object'; properties = @{
+            confirm = @{ type = 'string'; enum = @('TEST_LOCAL_CONFIRMATION_LINK') }
+            code = @{ type = 'string'; minLength = 32; maxLength = 32; pattern = '^[0-9a-f]{32}$'; description = 'Код из открытого пользователем тестового окна.' }
+        }; required = @('confirm','code'); additionalProperties = $false }
     },
     @{
         name = 'midi_remote_probe'
@@ -145,7 +153,7 @@ while ($null -ne ($line = $reader.ReadLine())) {
                 $supported = @('2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25')
                 $requested = [string]$request.params.protocolVersion
                 $protocol = if ($requested -in $supported) { $requested } else { '2025-06-18' }
-                Result $id @{ protocolVersion = $protocol; capabilities = @{ tools = @{} }; serverInfo = @{ name = 'montag-cubase-diagnostics'; version = '0.1.0' }; instructions = 'Диагностика и экспериментальный клик в Cubase только с индивидуальным подтверждением; успешное создание дорожки не подтверждается автоматически.' }
+                Result $id @{ protocolVersion = $protocol; capabilities = @{ tools = @{} }; serverInfo = @{ name = 'montag-cubase-diagnostics'; version = '0.1.0' }; instructions = 'Диагностика Cubase; функции нажатия временно отключены. Локальная проверка связи не управляет Cubase.' }
             }
             'ping' { Result $id @{} }
             'tools/list' { Result $id @{ tools = $tools } }
@@ -187,10 +195,8 @@ while ($null -ne ($line = $reader.ReadLine())) {
                             . (Join-Path $PSScriptRoot 'AddTrackClick.ps1')
                             $preview = Test-MontagClickTarget $false
                             if ($preview.status -eq 'ready_for_confirmation') {
-                                $script:montagClickToken = [guid]::NewGuid().ToString('N')
-                                $script:montagClickExpires = [datetime]::UtcNow.AddMinutes(5)
-                                $preview.token = $script:montagClickToken
-                                $preview.expiresInSeconds = 300
+                                $preview.status = 'preview_complete_click_disabled'
+                                $preview.message = 'Предварительная проверка завершена; клик временно отключён.'
                             }
                             Tool-Text $id $preview
                         } elseif ($toolArgs.mode -ceq 'approval_window_test' -and $toolArgs.confirm -ceq 'TEST_APPROVAL_WINDOW_ONLY' -and $n -eq 2) {
@@ -201,28 +207,19 @@ while ($null -ne ($line = $reader.ReadLine())) {
                             Initialize-MontagScreenOcr
                             $dialogTest = Confirm-MontagGuidedClick $true
                             Tool-Text $id @{ status = 'dialog_test_complete'; clickAttempted = $false; confirmation = $dialogTest }
-                        } elseif ($toolArgs.mode -ceq 'guided' -and $toolArgs.confirm -ceq 'GUIDED_SINGLE_TEST_TRACK' -and $n -eq 2) {
-                            # Весь процесс в одном вызове: никакой токен между вызовами не переносится.
+                        } elseif ($toolArgs.mode -ceq 'guided' -or $toolArgs.mode -ceq 'click') {
                             $script:montagClickToken = $null
-                            . (Join-Path $PSScriptRoot 'ScreenOcr.ps1')
-                            . (Join-Path $PSScriptRoot 'AddTrackClick.ps1')
-                            $preview = Test-MontagClickTarget $false
-                            if ($preview.status -ne 'ready_for_confirmation') { Tool-Text $id $preview; break }
-                            $consent = Confirm-MontagGuidedClick $false
-                            if ($consent.approved -ne $true) { Tool-Text $id @{ status = 'cancelled'; clickAttempted = $false; confirmation = $consent }; break }
-                            Tool-Text $id (Test-MontagClickTarget $true)
-                        } elseif ($toolArgs.mode -ceq 'click' -and $toolArgs.confirm -ceq 'ONE_CLICK_TEST_TRACK' -and $n -eq 3 -and $toolArgs.token -is [string]) {
-                            $valid = $null -ne $script:montagClickToken -and $toolArgs.token -ceq $script:montagClickToken -and [datetime]::UtcNow -lt $script:montagClickExpires
-                            $script:montagClickToken = $null
-                            if (-not $valid) { Tool-Text $id @{ status = 'stopped'; clickAttempted = $false; reason = 'Подготовка отсутствует, устарела или уже использована.' }; break }
-                            . (Join-Path $PSScriptRoot 'ScreenOcr.ps1')
-                            . (Join-Path $PSScriptRoot 'AddTrackClick.ps1')
-                            Initialize-MontagClick
-                            $message = 'Одно нажатие в Cubase изменит проект. Вы лично проверили: новый пустой тестовый проект; открыто Добавить трек — Инструмент; выбран Nexus; MIDI вход Не подключен; количество 1; нужное имя? Нажмите Да только для ОДНОЙ попытки. Затем за 10 секунд вернитесь в Cubase и наведите указатель точно на слова Добавить трек, не нажимая. При сомнениях выберите Нет.'
-                            $answer = [System.Windows.Forms.MessageBox]::Show($message, 'MONTAG: разрешить одно нажатие?', [System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Warning, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
-                            if ($answer -ne [System.Windows.Forms.DialogResult]::Yes) { Tool-Text $id @{ status = 'cancelled'; clickAttempted = $false }; break }
-                            Tool-Text $id (Test-MontagClickTarget $true)
+                            Tool-Text $id @{ status = 'disabled'; clickAttempted = $false; reason = 'Нажатие временно отключено до проверки видимого окна разрешения.' }
                         } else { Error-Reply $id -32602 'Invalid mode or explicit confirmation'; break }
+                    }
+                    'cubase_local_confirmation_link_test' {
+                        if ($null -eq $toolArgs -or @($toolArgs.PSObject.Properties).Count -ne 2 -or
+                            $toolArgs.confirm -cne 'TEST_LOCAL_CONFIRMATION_LINK' -or $toolArgs.code -isnot [string] -or
+                            $toolArgs.code -cnotmatch '^[0-9a-f]{32}$') {
+                            Error-Reply $id -32602 'Explicit local link test confirmation and valid code required'; break
+                        }
+                        . (Join-Path $PSScriptRoot 'LocalApprovalLink.ps1')
+                        Tool-Text $id (Test-MontagLocalApprovalLink $toolArgs.code)
                     }
                     'midi_remote_probe' {
                         if ($null -eq $toolArgs -or @($toolArgs.PSObject.Properties).Count -ne 1 -or $toolArgs.confirm -ne 'EMPTY_PROJECT_READY') {
