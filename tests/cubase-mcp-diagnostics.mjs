@@ -32,7 +32,7 @@ test('Два базовых запроса не используют MIDI-вво
   assert.doesNotMatch(src, /MainWindowTitle|Get-Content|Set-Content|WriteAllText|WriteAllBytes/);
 });
 
-test('MCP имеет четыре диагностических инструмента и требует согласие для MIDI-пробы', () => {
+test('MCP имеет пять диагностических инструментов и требует согласие на активные пробы', () => {
   assert.match(src, /'initialize'/);
   assert.match(src, /'tools\/list'/);
   assert.match(src, /'tools\/call'/);
@@ -40,6 +40,8 @@ test('MCP имеет четыре диагностических инструм�
   assert.match(src, /'midi_port_inventory'/);
   assert.match(src, /'midi_remote_probe'/);
   assert.match(src, /'vst_plugin_inventory'/);
+  assert.match(src, /'cubase_visible_text_probe'/);
+  assert.match(src, /READ_VISIBLE_CUBASE_SCREEN/);
   assert.match(src, /SCAN_STANDARD_VST_FOLDERS/);
   assert.match(src, /Explicit VST inventory confirmation required/);
   assert.match(src, /EMPTY_PROJECT_READY/);
@@ -73,7 +75,7 @@ test('живой MCP-протокол и вызовы в Windows', { skip: proce
     assert.equal(init.result.serverInfo.name, 'montag-cubase-diagnostics');
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
     const list = await rpc(2, 'tools/list');
-    assert.deepEqual(list.result.tools.map(t => t.name).sort(), ['cubase_process_status', 'midi_port_inventory', 'midi_remote_probe', 'vst_plugin_inventory']);
+    assert.deepEqual(list.result.tools.map(t => t.name).sort(), ['cubase_process_status', 'cubase_visible_text_probe', 'midi_port_inventory', 'midi_remote_probe', 'vst_plugin_inventory']);
     for (const [id, name] of [[3, 'cubase_process_status'], [4, 'midi_port_inventory']]) {
       const response = await rpc(id, 'tools/call', { name, arguments: {} });
       assert.equal(response.result.isError, false);
@@ -85,6 +87,8 @@ test('живой MCP-протокол и вызовы в Windows', { skip: proce
     assert.equal(refused.error.code, -32602);
     const vstRefused = await rpc(7, 'tools/call', { name: 'vst_plugin_inventory', arguments: {} });
     assert.equal(vstRefused.error.code, -32602);
+    const screenRefused = await rpc(8, 'tools/call', { name: 'cubase_visible_text_probe', arguments: { text: 'MONTAG_TEST_NEXUS' } });
+    assert.equal(screenRefused.error.code, -32602);
     const bad = await rpc(6, 'tools/call', { name: 'unknown', arguments: {} });
     assert.equal(bad.error.code, -32602);
   } finally { lines.close(); child.kill(); }
@@ -192,4 +196,20 @@ test('Пробник диалога проверяет только активн
   assert.match(script, /TryGetCurrentPattern/);
   assert.doesNotMatch(script, /\.Invoke\s*\(|\.SetValue\s*\(|SendKeys|SetForegroundWindow|SendInput|mouse_event|keybd_event|Invoke-WebRequest|Invoke-RestMethod|HttpClient|WebClient|Set-Content|Out-File|WriteAllText/i);
   assert.doesNotMatch(script, /ValuePattern\]::Current|\.Current\.Value/);
+});
+
+
+test('Экранная OCR-проба ограничена согласием, активным окном и не сохраняет снимок', () => {
+  const file = readFileSync(new URL('../music-assistant/mcp/ScreenOcr.ps1', import.meta.url));
+  assert.deepEqual([...file.subarray(0, 3)], [239, 187, 191]);
+  const script = file.subarray(3).toString('utf8');
+  assert.doesNotMatch(script, /(?<!\r)\n/);
+  assert.match(src, /confirm -cne 'READ_VISIBLE_CUBASE_SCREEN'/);
+  assert.match(src, /Explicit screen-read confirmation and valid text required/);
+  assert.match(script, /Start-Sleep -Seconds 10/);
+  assert.match(script, /GetForegroundWindow\(\) -ne \$handle/);
+  assert.match(script, /CopyFromScreen/);
+  assert.match(script, /System\.IO\.MemoryStream/);
+  assert.match(script, /trackListAvailable = \$false/);
+  assert.doesNotMatch(script, /SendKeys|SendInput|SetForegroundWindow|mouse_event|keybd_event|Invoke-WebRequest|Invoke-RestMethod|HttpClient|WebClient|Set-Content|Out-File|WriteAllText/i);
 });

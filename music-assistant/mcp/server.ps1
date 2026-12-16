@@ -104,6 +104,14 @@ $tools = @(
         inputSchema = @{ type = 'object'; properties = @{ confirm = @{ type = 'string'; enum = @('SCAN_STANDARD_VST_FOLDERS'); description = 'Только после явного согласия пользователя на локальное чтение имён и возможную передачу списка модели.' } }; required = @('confirm'); additionalProperties = $false }
     },
     @{
+        name = 'cubase_visible_text_probe'
+        description = 'Только с явного разрешения сделать снимок видимой части активного окна Cubase через 10 секунд и локально проверить указанную фразу OCR. Ответ — короткое совпадение, не список дорожек и не подтверждение действий. Снимок не сохраняется; перекрывающие окна тоже могут попасть в него.'
+        inputSchema = @{ type = 'object'; properties = @{
+            confirm = @{ type = 'string'; enum = @('READ_VISIBLE_CUBASE_SCREEN'); description = 'Только после явного согласия пользователя на локальное чтение видимого экрана.' }
+            text = @{ type = 'string'; minLength = 3; maxLength = 64; description = 'Конкретная ASCII-фраза для проверки, буквы, цифры, пробелы, дефис и подчёркивание.' }
+        }; required = @('confirm','text'); additionalProperties = $false }
+    },
+    @{
         name = 'midi_remote_probe'
         description = 'С явного согласия пользователя проверить до двух тестовых MIDI-ответов скрипта MONTAG. Перед вызовом открыть пустой проект, выключить запись и мониторинг, исключить порты MONTAG из All MIDI Inputs. Пробник посылает только CC, не ноты и не команды Cubase.'
         inputSchema = @{ type = 'object'; properties = @{ confirm = @{ type = 'string'; enum = @('EMPTY_PROJECT_READY'); description = 'Только после явного подтверждения пользователем пустого проекта и безопасной настройки портов.' } }; required = @('confirm'); additionalProperties = $false }
@@ -125,7 +133,7 @@ while ($null -ne ($line = $reader.ReadLine())) {
                 $supported = @('2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25')
                 $requested = [string]$request.params.protocolVersion
                 $protocol = if ($requested -in $supported) { $requested } else { '2025-06-18' }
-                Result $id @{ protocolVersion = $protocol; capabilities = @{ tools = @{} }; serverInfo = @{ name = 'montag-cubase-diagnostics'; version = '0.1.0' }; instructions = 'Диагностика процессов и портов, список кандидатов VST только с согласия и тестовые MIDI-ответы только с согласия; проект не читается и Cubase не управляется.' }
+                Result $id @{ protocolVersion = $protocol; capabilities = @{ tools = @{} }; serverInfo = @{ name = 'montag-cubase-diagnostics'; version = '0.1.0' }; instructions = 'Диагностика процессов и портов; список VST, снимок видимого экрана и тестовые MIDI-ответы только с согласия; проект напрямую не читается и Cubase не управляется.' }
             }
             'ping' { Result $id @{} }
             'tools/list' { Result $id @{ tools = $tools } }
@@ -149,6 +157,15 @@ while ($null -ne ($line = $reader.ReadLine())) {
                         if (-not ('MontagVstInventory' -as [type])) { Add-Type -Path (Join-Path $PSScriptRoot 'VstInventory.cs') }
                         Tool-Text $id ([MontagVstInventory]::Scan())
                     }
+                    'cubase_visible_text_probe' {
+                        if ($null -eq $toolArgs -or @($toolArgs.PSObject.Properties).Count -ne 2 -or
+                            $toolArgs.confirm -cne 'READ_VISIBLE_CUBASE_SCREEN' -or $toolArgs.text -isnot [string] -or
+                            $toolArgs.text -notmatch '^[A-Za-z0-9_ -]{3,64}$' -or $toolArgs.text -notmatch '[A-Za-z0-9]') {
+                            Error-Reply $id -32602 'Explicit screen-read confirmation and valid text required'; break
+                        }
+                        . (Join-Path $PSScriptRoot 'ScreenOcr.ps1')
+                        Tool-Text $id (Test-MontagVisibleText $toolArgs.text)
+                    }
                     'midi_remote_probe' {
                         if ($null -eq $toolArgs -or @($toolArgs.PSObject.Properties).Count -ne 1 -or $toolArgs.confirm -ne 'EMPTY_PROJECT_READY') {
                             Error-Reply $id -32602 'Explicit empty-project confirmation required'; break
@@ -168,7 +185,8 @@ while ($null -ne ($line = $reader.ReadLine())) {
         }
     } catch {
         # Не отдаём клиенту пути файлов или конфиденциальные технические подробности.
-        if ($request.method -eq 'tools/call') { Tool-Text $id @{ error = 'Не удалось выполнить локальную проверку Windows.'; details = 'Проверьте, что сервер запущен на Windows и порты доступны.' } $true }
+        if ($request.method -eq 'tools/call' -and $request.params.name -eq 'cubase_visible_text_probe') { Tool-Text $id @{ error = 'Не удалось сделать снимок или выполнить OCR Windows.'; details = 'Проверьте открытое окно Cubase и доступность распознавания текста Windows.' } $true }
+        elseif ($request.method -eq 'tools/call') { Tool-Text $id @{ error = 'Не удалось выполнить локальную проверку Windows.'; details = 'Проверьте, что сервер запущен на Windows и порты доступны.' } $true }
         else { Error-Reply $id -32603 'Internal error' }
     }
 }
