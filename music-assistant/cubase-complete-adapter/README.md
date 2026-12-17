@@ -165,7 +165,11 @@ ID проекта; модельный пример: `node tests/cubase-project-e
 `node tests/cubase-mixer-selection-evidence.mjs`. В исходниках изучен компактный
 read-only запрос одного mixer-параметра; его возможный fallback на mirror
 нельзя принимать за чтение тега. На Windows он ещё не проверен. Статика:
-`node tests/cubase-compact-selection-read-static.mjs`.
+`node tests/cubase-compact-selection-read-static.mjs`. Добавлен отдельный
+эксперимент объединённого последовательного чтения через broker pipe;
+`node tests/cubase-mixer-selection-pipe-mock.mjs` проверяет только искусственный
+локальный сервер. На Windows эксперимент не запускался и его результат не
+разрешает дублирование. Ограничения и риски — в диагностических заметках.
 
 `diagnostics/inspect-click-preflight.ps1` — read-only предварительный тест
 координат для одного ранее наблюдавшегося расположения диалога. Он сообщает DPI,

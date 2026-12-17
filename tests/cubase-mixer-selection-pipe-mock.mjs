@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import net from 'node:net';
+import { makeReader, inspectWithReader } from '../music-assistant/cubase-complete-adapter/diagnostics/inspect-mixer-selection-readonly.mjs';
+
+// Only synthetic local TCP peers: no Windows named pipe, Cubase, LM Studio, or real MIDI driver.
+const handles = ['tgt_' + 'a'.repeat(32), 'tgt_' + 'b'.repeat(32)];
+const channels = [
+  { unique_id: 'uid1', runtime_id: 11, bank_index: 0, handle: handles[0], project_epoch: 'epoch', driver_epoch: 3 },
+  { unique_id: 'uid2', runtime_id: 12, bank_index: 1, handle: handles[1], project_epoch: 'epoch', driver_epoch: 3 },
+];
+const list = () => ({ scope: 'vst_mixer', bank_truncated: false, available_channel_count: channels.length,
+  channels: structuredClone(channels), selected: { unique_id: 'uid1', project_epoch: 'epoch', driver_epoch: 3 } });
+const read = handle => { const c = channels.find(x => x.handle === handle); return {
+  fresh: true, parameter_tag: 4000, parameter_title: 'Выбрано', process_value: c.bank_index === 0 ? 1 : 0,
+  target_handle: handle, object_id: c.runtime_id, target: { unique_id: c.unique_id, runtime_id: c.runtime_id,
+    bank_index: c.bank_index, relocated: false } }; };
+
+async function scenario(change, assertResult) {
+  const requests = []; let listCount = 0;
+  const connections = new Set();
+  const server = net.createServer(socket => {
+    connections.add(socket); socket.on('close', () => connections.delete(socket));
+    let buffer = Buffer.alloc(0);
+    socket.on('data', chunk => {
+      buffer = Buffer.concat([buffer, chunk]);
+      while (buffer.length >= 4 && buffer.length >= 4 + buffer.readUInt32BE(0)) {
+        const length = buffer.readUInt32BE(0);
+        const request = JSON.parse(buffer.subarray(4, 4 + length).toString('utf8'));
+        buffer = buffer.subarray(4 + length); requests.push(request);
+        if (request.operation === 'track') listCount++;
+        let reply = { id: request.id, status: 'Ok', data: request.operation === 'track' ? list() : read(request.arguments.target_handle) };
+        reply = change ? change(reply, request, listCount) : reply;
+        const bytes = Buffer.from(JSON.stringify(reply)); const frame = Buffer.alloc(4 + bytes.length);
+        frame.writeUInt32BE(bytes.length, 0); bytes.copy(frame, 4);
+        // Explicitly fragment headers and payloads to model ordinary byte-stream behavior.
+        socket.write(frame.subarray(0, 2)); socket.write(frame.subarray(2, 11)); socket.write(frame.subarray(11));
+      }
+    });
+  });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  const socket = net.createConnection(server.address().port, '127.0.0.1');
+  try { await assertResult(makeReader(socket), requests); }
+  finally {
+    socket.destroy(); for (const c of connections) c.destroy();
+    await new Promise(resolve => server.close(resolve));
+  }
+}
+const success = async (reader, reqs) => {
+  const result = await inspectWithReader(reader);
+  assert.equal(result.status, 'observed'); assert.equal(result.verified, false); assert.equal(result.authorized, false);
+  assert.deepEqual(result.observations.map(x => x.selected_flag), [1, 0]);
+  assert.deepEqual(result.observations.map(x => x.primary_candidate), [true, false]);
+  assert.deepEqual(reqs.map(x => [x.operation, x.arguments.action]), [['track','list'], ['mixer','get'], ['mixer','get'], ['track','list']]);
+  assert.ok(reqs.every(x => x.client_protocol_version === 2));
+  assert.ok(!JSON.stringify(result).includes('uid1')); assert.ok(!JSON.stringify(result).includes('tgt_'));
+};
+await scenario(null, success);
+await scenario((reply, req) => { if (req.operation === 'mixer') reply.data.process_value = 1; return reply; }, async reader => {
+  const result = await inspectWithReader(reader);
+  assert.deepEqual(result.observations.map(x => x.selected_flag), [1, 1]); assert.equal(result.authorized, false);
+});
+const rejects = code => async reader => assert.rejects(inspectWithReader(reader), e => e.code === code);
+await scenario((reply, req) => { if (req.operation === 'mixer') reply.data = { fresh: false }; return reply; }, async (reader, reqs) => {
+  await assert.rejects(inspectWithReader(reader), e => e.code === 'SELECTION_READ_UNAVAILABLE_OR_STALE');
+  assert.deepEqual(reqs.map(x => x.operation), ['track', 'mixer']);
+});
+await scenario((reply, req) => { if (req.operation === 'mixer') reply.data.parameter_tag = 1024; return reply; }, rejects('SELECTION_READ_UNAVAILABLE_OR_STALE'));
+await scenario((reply, req) => { if (req.operation === 'mixer') reply.data.target.unique_id = 'wrong'; return reply; }, rejects('SELECTION_READ_UNAVAILABLE_OR_STALE'));
+await scenario((reply, req) => { if (req.operation === 'mixer') reply.data.target_handle = handles[1]; return reply; }, rejects('SELECTION_READ_UNAVAILABLE_OR_STALE'));
+await scenario((reply, req) => { if (req.operation === 'mixer') reply.data.target.relocated = true; return reply; }, rejects('SELECTION_READ_UNAVAILABLE_OR_STALE'));
+await scenario((reply, req, count) => { if (req.operation === 'track' && count === 2) { reply.data.selected.driver_epoch++; for (const c of reply.data.channels) c.driver_epoch++; } return reply; }, rejects('CONTEXT_CHANGED'));
+await scenario((reply, req, count) => { if (req.operation === 'track' && count === 2) reply.data.selected.unique_id = 'uid2'; return reply; }, rejects('CONTEXT_CHANGED'));
+await scenario((reply, req) => { if (req.operation === 'track') reply.data.bank_truncated = true; return reply; }, rejects('LIST_INCOMPLETE_OR_UNSUPPORTED'));
+await scenario((reply, req) => { if (req.operation === 'track') reply.data.channels[1].runtime_id = 11; return reply; }, rejects('AMBIGUOUS_CHANNEL_LIST'));
+await scenario(reply => ({ ...reply, id: 'different' }), rejects('RESPONSE_ID_MISMATCH'));
+await scenario(null, async (reader, reqs) => {
+  await assert.rejects(reader.request('mixer', { action: 'set', parameter_tag: 4000, target_handle: handles[0] }), e => e.code === 'REQUEST_NOT_ALLOWED');
+  await assert.rejects(reader.request('track', { action: 'duplicate' }), e => e.code === 'REQUEST_NOT_ALLOWED');
+  assert.equal(reqs.length, 0); reader.close();
+});
+console.log('PASS: local mock broker only; no Windows named pipe, .NET, real MCP, Cubase, Nexus or input.');

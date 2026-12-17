@@ -1,0 +1,129 @@
+// Diagnostic only: sequential read requests to the already-running local Cubase Complete broker.
+// Does not start a broker, send input, change Cubase, or save response data. Broker-side state/logging may change.
+// The pipe endpoint could be impersonated; observations are not atomic or guaranteed complete.
+// This script never authorizes a write and is NOT integrated with MCP or its broker.
+import net from 'node:net';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
+
+const PIPE = String.raw`\\.\pipe\CubaseCompleteMcp.v2`;
+const MAX_REPLY_BYTES = 1024 * 1024;
+const MAX_CHANNELS = 8;
+const TIMEOUT_MS = 12000;
+const err = code => Object.assign(new Error(code), { code });
+
+// Test code may inject a stream; the executable entry point always uses the fixed Windows named pipe.
+export function makeReader(socket) {
+  let buffer = Buffer.alloc(0), pending = null, broken = false;
+  function fail(code) {
+    broken = true;
+    const task = pending; pending = null;
+    if (task) { clearTimeout(task.timer); task.reject(err(code)); }
+    socket.destroy();
+  }
+  socket.on('data', chunk => {
+    if (!pending || broken) return fail('UNEXPECTED_PIPE_DATA');
+    if (buffer.length + chunk.length > MAX_REPLY_BYTES + 4) return fail('RESPONSE_TOO_LARGE');
+    buffer = Buffer.concat([buffer, chunk]);
+    if (buffer.length < 4) return;
+    const length = buffer.readUInt32BE(0);
+    if (length === 0 || length > MAX_REPLY_BYTES) return fail('INVALID_RESPONSE_LENGTH');
+    if (buffer.length < 4 + length) return;
+    if (buffer.length !== 4 + length) return fail('EXTRA_PIPE_DATA');
+    let response;
+    try { response = JSON.parse(buffer.subarray(4).toString('utf8')); }
+    catch { return fail('INVALID_RESPONSE_JSON'); }
+    buffer = Buffer.alloc(0);
+    if (!response || response.id !== pending.id) return fail('RESPONSE_ID_MISMATCH');
+    const task = pending; pending = null; clearTimeout(task.timer); task.resolve(response);
+  });
+  socket.on('error', () => fail('PIPE_ERROR'));
+  socket.on('end', () => { if (pending) fail('PIPE_ENDED'); });
+  socket.on('close', () => { if (pending) fail('PIPE_CLOSED'); });
+
+  function request(operation, args) {
+    // A closed allowlist: the client cannot issue any mutation or arbitrary broker request.
+    const trackRead = operation === 'track' && args?.action === 'list' && Object.keys(args).length === 1;
+    const mixerRead = operation === 'mixer' && args?.action === 'get' && args.parameter_tag === 4000 &&
+      typeof args.target_handle === 'string' && /^tgt_[0-9a-f]{32}$/.test(args.target_handle) && Object.keys(args).length === 3;
+    if (!trackRead && !mixerRead) return Promise.reject(err('REQUEST_NOT_ALLOWED'));
+    if (broken || pending || socket.destroyed) return Promise.reject(err('PIPE_UNAVAILABLE'));
+    const id = randomUUID().replaceAll('-', '');
+    const payload = Buffer.from(JSON.stringify({ id, operation, arguments: args, client_protocol_version: 2 }), 'utf8');
+    const frame = Buffer.alloc(4 + payload.length);
+    frame.writeUInt32BE(payload.length, 0); payload.copy(frame, 4);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => fail('PIPE_TIMEOUT'), TIMEOUT_MS);
+      pending = { id, resolve, reject, timer };
+      socket.write(frame, error => { if (error && pending?.id === id) fail('PIPE_WRITE_ERROR'); });
+    });
+  }
+  return { request, close: () => { broken = true; socket.destroy(); } };
+}
+
+function validateList(response) {
+  const d = response?.data;
+  if (response?.status !== 'Ok' || !d || d.scope !== 'vst_mixer' || d.bank_truncated !== false ||
+      !Array.isArray(d.channels) || d.channels.length === 0 || d.channels.length > MAX_CHANNELS ||
+      d.available_channel_count !== d.channels.length || !d.selected || typeof d.selected.unique_id !== 'string' ||
+      !d.selected.unique_id || typeof d.selected.project_epoch !== 'string' || !d.selected.project_epoch ||
+      !Number.isSafeInteger(d.selected.driver_epoch) || d.selected.driver_epoch < 0)
+    throw err('LIST_INCOMPLETE_OR_UNSUPPORTED');
+  const ids = new Set(), handles = new Set(), objectIds = new Set(), indexes = new Set();
+  for (const c of d.channels) {
+    if (!c || typeof c.unique_id !== 'string' || !c.unique_id || !Number.isSafeInteger(c.runtime_id) || c.runtime_id <= 0 ||
+        !Number.isSafeInteger(c.bank_index) || c.bank_index < 0 || typeof c.handle !== 'string' ||
+        !/^tgt_[0-9a-f]{32}$/.test(c.handle) || c.project_epoch !== d.selected.project_epoch ||
+        c.driver_epoch !== d.selected.driver_epoch || ids.has(c.unique_id) || handles.has(c.handle) ||
+        objectIds.has(c.runtime_id) || indexes.has(c.bank_index)) throw err('AMBIGUOUS_CHANNEL_LIST');
+    ids.add(c.unique_id); handles.add(c.handle); objectIds.add(c.runtime_id); indexes.add(c.bank_index);
+  }
+  if (!ids.has(d.selected.unique_id)) throw err('SELECTED_CHANNEL_NOT_IN_LIST');
+  return d;
+}
+
+// Returns anonymous per-channel flags. Equal snapshots do not prove no intervening changes; title-derived project_epoch
+// is not a project identity. Only read-only mocked use is tested on Linux; no real Windows/Cubase execution yet.
+export async function inspectWithReader(reader) {
+  try {
+    const first = validateList(await reader.request('track', { action: 'list' }));
+    const observations = [];
+    for (const c of first.channels) {
+      const reply = await reader.request('mixer', { action: 'get', parameter_tag: 4000, target_handle: c.handle });
+      const data = reply?.data;
+      if (reply?.status !== 'Ok' || data?.fresh !== true || data.parameter_tag !== 4000 ||
+          data.parameter_title !== 'Выбрано' || ![0, 1].includes(data.process_value) ||
+          data.target_handle !== c.handle || data.target?.unique_id !== c.unique_id || data.target?.runtime_id !== c.runtime_id ||
+          data.target?.bank_index !== c.bank_index || data.target?.relocated !== false ||
+          data.object_id !== c.runtime_id) throw err('SELECTION_READ_UNAVAILABLE_OR_STALE');
+      observations.push({ bank_index: c.bank_index, selected_flag: data.process_value,
+        primary_candidate: c.unique_id === first.selected.unique_id });
+    }
+    const last = validateList(await reader.request('track', { action: 'list' }));
+    const fingerprint = d => JSON.stringify({ epoch: d.selected.project_epoch, driver: d.selected.driver_epoch, selected: d.selected.unique_id,
+      channels: d.channels.map(c => [c.bank_index, c.unique_id, c.runtime_id]) });
+    if (fingerprint(first) !== fingerprint(last)) throw err('CONTEXT_CHANGED');
+    return { status: 'observed', observations, notes: [
+      'Read-only samples of mixer channels only; values may be stale, incomplete, or change between reads.',
+      'No proof of full project selection, Nexus, identity, causality, or action safety.'
+    ], verified: false, authorized: false };
+  } finally { reader.close(); }
+}
+
+async function run() {
+  if (process.platform !== 'win32') throw err('WINDOWS_REQUIRED');
+  const socket = net.createConnection(PIPE);
+  // Register handlers immediately; never launch/restart the broker or retry.
+  const reader = makeReader(socket);
+  const result = await inspectWithReader(reader);
+  console.log(JSON.stringify(result, null, 2));
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url))) {
+  run().catch(e => {
+    console.error(JSON.stringify({ status: 'stopped', reason: typeof e.code === 'string' ? e.code : 'UNEXPECTED_ERROR',
+      verified: false, authorized: false }));
+    process.exitCode = 1;
+  });
+}
