@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -55,8 +56,34 @@ const doc = await invokeDoctor('/fixture/Cli.exe', fakeSpawn({ output: '{"ok":tr
   spawnChecked = true; assert.equal(cli, '/fixture/Cli.exe'); assert.deepEqual(args, ['doctor']);
   assert.equal(opts.env.CUBASE_COMPLETE_MCP_AUTO_START_LOOPMIDI, '0');
   assert.equal('CUBASE_COMPLETE_MCP_BROKER' in opts.env, false); assert.equal(opts.windowsHide, true);
+  assert.deepEqual(opts.stdio, ['ignore', 'pipe', 'ignore']);
 } }));
 assert.equal(spawnChecked, true); assert.equal(doc.ok, true);
+// Model real byte-stream ordering: CLI exit can precede the final stdout chunk.
+const exitBeforeData = () => {
+  const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {};
+  queueMicrotask(() => { c.stdout.emit('data', Buffer.from('{"ok":')); c.emit('exit', 0);
+    queueMicrotask(() => c.stdout.emit('data', Buffer.from('true}'))); });
+  return c;
+};
+assert.equal((await invokeDoctor('/fixture/Cli.exe', exitBeforeData)).ok, true);
+const exitedWithIncompleteData = () => {
+  const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); c.kill = () => {};
+  queueMicrotask(() => { c.stdout.emit('data', Buffer.from('{')); c.emit('exit', 0); });
+  return c;
+};
+await assert.rejects(invokeDoctor('/fixture/Cli.exe', exitedWithIncompleteData, 20), e => e.code === 'DOCTOR_OUTPUT_INCOMPLETE');
+// POSIX simulation: a CLI emits JSON and exits while a descendant holds its stdout/stderr open.
+// This is not proof that .NET on Windows actually inherits the handles in the user's setup.
+const fakeCli = `const {spawn}=require('node:child_process');const p=spawn(process.execPath,['-e','setTimeout(()=>{},1200)'],{stdio:'inherit'});p.unref();console.log('{"ok":true}')`;
+let childStreamsClosed = false;
+const inheritedSpawn = (_cli, _args, opts) => {
+  const c = spawn(process.execPath, ['-e', fakeCli], opts);
+  c.on('close', () => { childStreamsClosed = true; });
+  return c;
+};
+assert.equal((await invokeDoctor(process.cwd() + '/fixture.exe', inheritedSpawn, 800)).ok, true);
+assert.equal(childStreamsClosed, false, 'result must not wait for the descendant to close inherited streams');
 for (const [config, code] of [[{ exit: 1 }, 'DOCTOR_EXIT_FAILED'], [{ output: 'broken' }, 'DOCTOR_OUTPUT_INVALID'],
   [{ error: true }, 'DOCTOR_START_FAILED'], [{ hang: true }, 'DOCTOR_TIMEOUT'],
   [{ output: 'x'.repeat(2 * 1024 * 1024 + 1) }, 'DOCTOR_OUTPUT_TOO_LARGE']]) {

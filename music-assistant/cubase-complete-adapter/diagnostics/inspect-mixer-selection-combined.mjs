@@ -88,35 +88,52 @@ export function validateRelease(root, expectedManifestSha, expectedCount = 65) {
 
 export function invokeDoctor(cli, spawnImpl = spawn, timeoutMs = DOCTOR_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
-    let settled = false, stdout = [], size = 0, stderrSize = 0;
+    let settled = false, stdout = [], size = 0, exitCode = null, exited = false;
     // If this launches a new broker, disable its loopMIDI autostart. This has no effect on a broker
     // already running in another process; it may retain different settings.
     const env = { ...process.env, CUBASE_COMPLETE_MCP_AUTO_START_LOOPMIDI: '0' };
     delete env.CUBASE_COMPLETE_MCP_BROKER;
     let child;
-    try { child = spawnImpl(cli, ['doctor'], { cwd: path.dirname(cli), env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] }); }
+    // Doctor writes its JSON to stdout. Ignore stderr rather than leaving a broker descendant
+    // holding a logging pipe whose reader will disappear when this diagnostic ends.
+    try { child = spawnImpl(cli, ['doctor'], { cwd: path.dirname(cli), env, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }); }
     catch { reject(fail('DOCTOR_START_FAILED')); return; }
-    const timer = setTimeout(() => stop('DOCTOR_TIMEOUT'), timeoutMs);
+    const timer = setTimeout(() => stop(exited ? 'DOCTOR_OUTPUT_INCOMPLETE' : 'DOCTOR_TIMEOUT'), timeoutMs);
+    function unrefStreams() {
+      // Descendants may inherit these pipe handles. Do not keep this process alive merely waiting
+      // for a broker's inherited handles to close. The broker is not killed or otherwise controlled.
+      child.stdout.unref?.(); child.unref?.();
+    }
     function stop(code) {
       if (settled) return;
       settled = true; clearTimeout(timer);
-      // Only the CLI child is stopped. A broker the CLI may have started is never terminated by this client.
-      try { child.kill(); } catch { /* process may have already exited */ }
+      // Only attempt to stop the CLI child if it is still running. Never terminate the broker.
+      if (!exited) { try { child.kill(); } catch { /* process may have already exited */ } }
+      unrefStreams();
       reject(fail(code));
     }
+    function tryFinish() {
+      if (settled || !exited) return;
+      if (exitCode !== 0) return stop('DOCTOR_EXIT_FAILED');
+      let result;
+      try { result = JSON.parse(Buffer.concat(stdout).toString('utf8').replace(/^\uFEFF/, '')); }
+      catch { return; } // output may still be arriving after 'exit'; stay bounded by timer/size
+      settled = true; clearTimeout(timer); unrefStreams(); resolve(result);
+    }
     child.stdout.on('data', chunk => {
+      if (settled) return;
       size += chunk.length;
       if (size > MAX_OUTPUT_BYTES) return stop('DOCTOR_OUTPUT_TOO_LARGE');
-      stdout.push(chunk);
+      stdout.push(chunk); tryFinish();
     });
-    child.stderr.on('data', chunk => { stderrSize += chunk.length; if (stderrSize > MAX_OUTPUT_BYTES) stop('DOCTOR_OUTPUT_TOO_LARGE'); });
+    child.stdout.on('error', () => stop('DOCTOR_STDOUT_ERROR'));
     child.on('error', () => stop('DOCTOR_START_FAILED'));
+    child.on('exit', code => { exited = true; exitCode = code; tryFinish(); });
     child.on('close', code => {
-      if (settled) return;
-      settled = true; clearTimeout(timer);
-      if (code !== 0) return reject(fail('DOCTOR_EXIT_FAILED'));
-      try { resolve(JSON.parse(Buffer.concat(stdout).toString('utf8').replace(/^\uFEFF/, ''))); }
-      catch { reject(fail('DOCTOR_OUTPUT_INVALID')); }
+      // 'close' is useful to identify invalid output, but may be delayed by inherited handles.
+      if (!exited) { exited = true; exitCode = code; }
+      tryFinish();
+      if (!settled) stop('DOCTOR_OUTPUT_INVALID');
     });
   });
 }
