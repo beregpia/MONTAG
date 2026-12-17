@@ -159,8 +159,10 @@ ID проекта; модельный пример: `node tests/cubase-project-e
 через установленный MCP. Подробности и статический тест
 `node tests/cubase-duplicate-track-review.mjs` — в диагностических заметках.
 `diagnostics/mixer-selection-prototype.mjs` исследует на фиктивных данных
-кандидат параметра выделения; реальная семантика и охват не проверены, ввод он
-не разрешает. Тест: `node tests/cubase-mixer-selection-evidence.mjs`.
+кандидат параметра выделения; в одном прочитанном `selected_track` MIDI-канале
+тег 4000 назывался «Выбрано» и равнялся 1. Множественное выделение, другие типы
+и полный охват не проверены; прототип ввод не разрешает. Тест:
+`node tests/cubase-mixer-selection-evidence.mjs`.
 
 `diagnostics/inspect-click-preflight.ps1` — read-only предварительный тест
 координат для одного ранее наблюдавшегося расположения диалога. Он сообщает DPI,

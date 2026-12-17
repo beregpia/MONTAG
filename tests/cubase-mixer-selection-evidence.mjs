@@ -9,6 +9,13 @@ const fixture = { root: 'mixer', base_object_id: 10,
   limits: { include_parameters: true }, truncation: { queued_nodes_unvisited: 0, node_limit_children: 0 } };
 function check(item, id = 'template') { const r = inspect(item, id); assert.equal(r.verified, false); assert.equal(r.authorized, false); return r; }
 assert.equal(check(fixture).candidate, true);
+// A Windows selected_track response had tag 4000 titled "Выбрано" and an unrelated repeated tag 50004.
+// This synthetic mixer fixture merely checks how the offline prototype handles that shape.
+const repeatedUnrelated = structuredClone(fixture);
+repeatedUnrelated.nodes[1].parameters = [{ tag: 4000, title: 'Выбрано', process_value: 1 },
+  { tag: 50004, process_value: 0 }, { tag: 50004, process_value: 0 }];
+repeatedUnrelated.nodes[1].parameter_total = 3;
+assert.equal(check(repeatedUnrelated).candidate, true);
 const scenario = (edit, reason) => { const f = structuredClone(fixture); edit(f); assert.equal(check(f).reason, reason); };
 scenario(x => { x.nodes[2].parameters[0].process_value = 1; }, 'selection_not_single_expected_candidate');
 scenario(x => { x.nodes[1].parameters[0].process_value = 0; }, 'selection_not_single_expected_candidate');
