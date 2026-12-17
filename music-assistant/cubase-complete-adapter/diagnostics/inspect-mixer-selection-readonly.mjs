@@ -138,11 +138,14 @@ export async function inspectWithReader(reader) {
   } finally { reader.close(); }
 }
 
-async function run() {
+export function connectExistingBroker() {
   if (process.platform !== 'win32') throw err('WINDOWS_REQUIRED');
-  const socket = net.createConnection(PIPE);
   // Register handlers immediately; never launch/restart the broker or retry.
-  const reader = makeReader(socket);
+  return makeReader(net.createConnection(PIPE));
+}
+
+async function run() {
+  const reader = connectExistingBroker();
   const result = await inspectWithReader(reader);
   console.log(JSON.stringify(result, null, 2));
 }
