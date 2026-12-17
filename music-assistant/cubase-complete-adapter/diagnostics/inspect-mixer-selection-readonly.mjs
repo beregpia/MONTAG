@@ -15,7 +15,7 @@ const err = code => Object.assign(new Error(code), { code });
 
 // Test code may inject a stream; the executable entry point always uses the fixed Windows named pipe.
 export function makeReader(socket) {
-  let buffer = Buffer.alloc(0), pending = null, broken = false;
+  let buffer = Buffer.alloc(0), pending = null, broken = false, connected = false;
   function fail(code) {
     broken = true;
     const task = pending; pending = null;
@@ -38,7 +38,13 @@ export function makeReader(socket) {
     if (!response || response.id !== pending.id) return fail('RESPONSE_ID_MISMATCH');
     const task = pending; pending = null; clearTimeout(task.timer); task.resolve(response);
   });
-  socket.on('error', () => fail('PIPE_ERROR'));
+  socket.on('connect', () => { connected = true; });
+  socket.on('error', error => {
+    // Only emit a bounded set of system error codes, never paths or host-provided error text.
+    const known = new Set(['ENOENT', 'EACCES', 'EPERM', 'EBUSY', 'ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT']);
+    const code = known.has(error?.code) ? error.code : 'OTHER';
+    fail(`PIPE_ERROR_${connected ? 'CONNECTED' : 'CONNECT'}_${code}`);
+  });
   socket.on('end', () => { if (pending) fail('PIPE_ENDED'); });
   socket.on('close', () => { if (pending) fail('PIPE_CLOSED'); });
 

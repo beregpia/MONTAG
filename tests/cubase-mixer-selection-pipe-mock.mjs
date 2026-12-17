@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import net from 'node:net';
+import { EventEmitter } from 'node:events';
 import { makeReader, inspectWithReader } from '../music-assistant/cubase-complete-adapter/diagnostics/inspect-mixer-selection-readonly.mjs';
 
 // Only synthetic local TCP peers: no Windows named pipe, Cubase, LM Studio, or real MIDI driver.
@@ -78,4 +79,22 @@ await scenario(null, async (reader, reqs) => {
   await assert.rejects(reader.request('track', { action: 'duplicate' }), e => e.code === 'REQUEST_NOT_ALLOWED');
   assert.equal(reqs.length, 0); reader.close();
 });
+// Exercise bounded, non-sensitive socket error diagnostics without contacting a pipe.
+for (const [connected, errorCode, expected] of [
+  [false, 'ENOENT', 'PIPE_ERROR_CONNECT_ENOENT'],
+  [true, 'EPIPE', 'PIPE_ERROR_CONNECTED_EPIPE'],
+  [false, 'secret-or-unknown', 'PIPE_ERROR_CONNECT_OTHER'],
+]) {
+  const socket = new EventEmitter();
+  socket.destroyed = false;
+  socket.write = () => true;
+  socket.destroy = () => { socket.destroyed = true; };
+  const reader = makeReader(socket);
+  if (connected) socket.emit('connect');
+  const response = reader.request('track', { action: 'list' });
+  socket.emit('error', Object.assign(new Error('private path that must not be emitted'), { code: errorCode }));
+  await assert.rejects(response, e => e.code === expected && !e.message.includes('private'));
+  assert.equal(socket.destroyed, true);
+  reader.close();
+}
 console.log('PASS: local mock broker only; no Windows named pipe, .NET, real MCP, Cubase, Nexus or input.');
