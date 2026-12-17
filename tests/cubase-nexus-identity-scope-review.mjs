@@ -19,13 +19,15 @@ assert.ok(loaded.includes('getChildObjectID(runtime.mapping, slotId, 0)'));
 assert.ok(loaded.includes('getObjectUniqueName'));
 assert.ok(loaded.includes('plugin_uid: match ? match[1].toUpperCase() : null'));
 
-// The inspect_slot route performs read-only tree queries, but in this version does not itself
-// verify object_id belongs to the target subtree. Compare with the write route that does.
+// The experimental source now checks membership before readback. The separately installed a5f8cf0
+// version was reviewed earlier and lacks this guard; this static test does not inspect that installation.
+// Membership is not proof the object is a slot or that its plugin is Nexus.
 const get = section(generator, 'function pluginGet(args)', 'function pluginSet(args)');
 const inspect = section(get, "if (args.action === 'inspect_slot')", '    return directSnapshot(args);');
 assert.ok(inspect.includes('located = pluginRoot(args)'));
-assert.ok(inspect.includes('pluginSlotState(located.root, Number(args.object_id))'));
-assert.ok(!inspect.includes('objectInTree('));
+assert.ok(inspect.includes('pluginSlotState(located.root, objectId)'));
+assert.ok(inspect.includes('objectInTree(located.root, objectId, 1024, located.scope)'));
+assert.ok(inspect.indexOf('objectInTree(') < inspect.indexOf('pluginSlotState('));
 const set = section(generator, 'function pluginSet(args)', 'function capabilities()');
 assert.ok(set.includes('objectInTree(located.root, objectId, 1024, located.scope)'));
 const broker = section(reads, '    private async Task<BrokerResponse> PluginReadAsync', '    private async Task<BrokerResponse> DirectReadAsync');

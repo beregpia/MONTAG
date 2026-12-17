@@ -812,7 +812,7 @@ function pluginRoot(args) {
     throw codedError('TARGET_REQUIRED', 'plug-in slot operations require a target channel or expected_selected');
 }
 function pluginGet(args) {
-    var located, manager;
+    var located, manager, objectId;
     if (args.action === 'catalog') {
         // API 1.3 lists the plug-ins a slot can hold, with their class UIDs. Without it no UID list exists, and UIDs
         // are never synthesised from names.
@@ -820,8 +820,14 @@ function pluginGet(args) {
     }
     if (args.action === 'inspect_slot') {
         located = pluginRoot(args);
-        if (!isFinite(Number(args.object_id))) { throw codedError('INVALID_ARGUMENT', 'object_id of the plug-in slot is required'); }
-        return {slot: pluginSlotState(located.root, Number(args.object_id)), target: located.guard,
+        if (args.object_id === undefined || args.object_id === null) { throw codedError('INVALID_ARGUMENT', 'object_id of the plug-in slot is required'); }
+        objectId = args.object_id;
+        if (typeof objectId !== 'number' || !isFinite(objectId) || objectId < 0 || objectId > 9007199254740991 || Math.floor(objectId) !== objectId) { throw codedError('INVALID_ARGUMENT', 'object_id must be a non-negative safe integer'); }
+        // A resolved target alone does not establish that the requested object belongs to that target.
+        // Refuse IDs not found in the bounded traversal before reading slot metadata. Reused IDs,
+        // concurrent changes, object type, plugin identity and track events remain unverified.
+        if (!objectInTree(located.root, objectId, 1024, located.scope)) { throw codedError('TARGET_SCOPE_MISMATCH', 'object_id is not part of the resolved target'); }
+        return {slot: pluginSlotState(located.root, objectId), target: located.guard,
             api_1_3_plugin_manager: !!(located.root.mPluginManager && located.root.mPluginManager.trySetSlotPlugin)};
     }
     return directSnapshot(args);

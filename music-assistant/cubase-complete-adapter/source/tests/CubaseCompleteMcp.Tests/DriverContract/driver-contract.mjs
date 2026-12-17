@@ -513,6 +513,25 @@ scenario('plug-in slots on an API 1.3 host', { api13: true }, function (host) {
   refused(host, 'bypass is not offered', 'plugin.set', { action: 'bypass', expected_selected: guard, object_id: 102 }, 'INVALID_ACTION');
 });
 
+// Synthetic contract for a bounded read-only scope check. Membership does not establish that an object
+// is actually a plug-in slot, identify Nexus, verify project emptiness, or authorize any write.
+scenario('PLUGIN-READ-01 slot object must remain in target subtree', { api13: false }, function (host) {
+  const target = channelTarget(host, 0), guard = selectedGuard(host);
+  const writesBefore = host.calls.surfaceWrites.length + host.calls.directWrites.length + host.calls.slotAssignments.length;
+  const inside = ok(host, 'read an object within the mixer channel', 'plugin.get', { action: 'inspect_slot', target: target, object_id: 2001 });
+  check('the in-scope object is returned without asserting slot or plugin identity', inside && inside.slot.object_id === 2001 && inside.slot.title === 'Channel EQ', inside);
+  const selectedInside = ok(host, 'read an object within selected-track root', 'plugin.get', { action: 'inspect_slot', expected_selected: guard, object_id: 102 });
+  check('selected-track read retains the selected guard', selectedInside && selectedInside.slot.object_id === 102 && selectedInside.target.unique_id === guard.unique_id, selectedInside);
+  refused(host, 'object in a different mixer channel', 'plugin.get', { action: 'inspect_slot', target: target, object_id: 2011 }, 'TARGET_SCOPE_MISMATCH');
+  refused(host, 'missing mixer object', 'plugin.get', { action: 'inspect_slot', target: target, object_id: 999999 }, 'TARGET_SCOPE_MISMATCH');
+  refused(host, 'mixer object outside selected-track root', 'plugin.get', { action: 'inspect_slot', expected_selected: guard, object_id: 2001 }, 'TARGET_SCOPE_MISMATCH');
+  refused(host, 'null object ID', 'plugin.get', { action: 'inspect_slot', target: target, object_id: null }, 'INVALID_ARGUMENT');
+  refused(host, 'fractional object ID', 'plugin.get', { action: 'inspect_slot', target: target, object_id: 2001.5 }, 'INVALID_ARGUMENT');
+  refused(host, 'string object ID', 'plugin.get', { action: 'inspect_slot', target: target, object_id: '2001' }, 'INVALID_ARGUMENT');
+  refused(host, 'unsafe object ID', 'plugin.get', { action: 'inspect_slot', target: target, object_id: 9007199254740992 }, 'INVALID_ARGUMENT');
+  check('no mutation or slot assignment was sent', host.calls.surfaceWrites.length + host.calls.directWrites.length + host.calls.slotAssignments.length === writesBefore);
+});
+
 scenario('API 1.3 host without a plug-in catalog', { api13: true, pluginCatalog: false }, function (host) {
   const catalog = ok(host, 'catalog', 'plugin.get', { action: 'catalog' });
   check('no UID catalog is fabricated', catalog && catalog.available === false && catalog.entries.length === 0, catalog);
