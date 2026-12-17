@@ -158,6 +158,9 @@ ID проекта; модельный пример: `node tests/cubase-project-e
 единственный выбранный трек или причинность создания; пока не тестировать его
 через установленный MCP. Подробности и статический тест
 `node tests/cubase-duplicate-track-review.mjs` — в диагностических заметках.
+`diagnostics/mixer-selection-prototype.mjs` исследует на фиктивных данных
+кандидат параметра выделения; реальная семантика и охват не проверены, ввод он
+не разрешает. Тест: `node tests/cubase-mixer-selection-evidence.mjs`.
 
 `diagnostics/inspect-click-preflight.ps1` — read-only предварительный тест
 координат для одного ранее наблюдавшегося расположения диалога. Он сообщает DPI,
