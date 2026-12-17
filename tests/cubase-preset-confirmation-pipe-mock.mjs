@@ -42,6 +42,8 @@ async function scenario(change, check, options = {}) {
         reply = { id: request.id, ...reply };
         if (change) reply = change(reply, request, { statusCount, listCount, commands });
         if (reply === null) { socket.destroy(); return; }
+        if (reply?.testNoReply === true) return;
+        if (Buffer.isBuffer(reply?.testRaw)) { socket.write(reply.testRaw); return; }
         const payload = Buffer.from(JSON.stringify(reply)), frame = Buffer.alloc(payload.length + 4);
         frame.writeUInt32BE(payload.length); payload.copy(frame, 4);
         socket.write(frame.subarray(0, 2)); socket.write(frame.subarray(2, 9)); socket.write(frame.subarray(9));
@@ -50,7 +52,7 @@ async function scenario(change, check, options = {}) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const socket = net.createConnection(server.address().port, '127.0.0.1');
-  const client = makePresetClient(socket, { timeoutMs: 1000, clock: options.clock || (() => now) });
+  const client = makePresetClient(socket, { timeoutMs: options.timeoutMs ?? 1000, clock: options.clock || (() => now) });
   try { await check(client, requests); assert.ok(connectionCount <= 1); }
   finally { socket.destroy(); for (const s of connections) s.destroy(); await new Promise(resolve => server.close(resolve)); }
 }
@@ -97,4 +99,17 @@ await scenario(null, async (client, requests) => {
 });
 let calls = 0;
 await scenario(null, rejects('PLAN_EXPIRED', 5), { clock: () => ++calls === 1 ? now : now + 300001 });
+// Invalid frames and silence at each potentially mutating stage must not trigger a retry.
+for (const [raw, reason] of [
+  [Buffer.alloc(4), 'INVALID_RESPONSE_LENGTH'],
+  [Buffer.from([0, 16, 0, 1]), 'INVALID_RESPONSE_LENGTH'],
+  [Buffer.from([0, 0, 0, 1, 0x7b]), 'INVALID_JSON']
+]) for (const stage of [1, 2]) {
+  await scenario((r, req, counts) => req.operation === 'command' && counts.commands === stage ? { testRaw: raw } : r,
+    rejects(reason, stage === 1 ? 3 : 6, 'unknown'));
+}
+for (const stage of [1, 2]) {
+  await scenario((r, req, counts) => req.operation === 'command' && counts.commands === stage ? { testNoReply: true } : r,
+    rejects('SOCKET_TIMEOUT', stage === 1 ? 3 : 6, 'unknown'), { timeoutMs: 50 });
+}
 console.log('PASS: local mock TCP broker only; no Windows named pipe, real broker, GUI, MIDI, Cubase or Nexus.');
