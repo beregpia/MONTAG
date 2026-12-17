@@ -149,10 +149,14 @@ export async function runCombined({ validate, doctor, connect, inspect = inspect
   return await inspect(connect());
 }
 
-async function main() {
+export function validateKnownWindowsRelease() {
   if (process.platform !== 'win32') throw fail('WINDOWS_REQUIRED');
+  return validateRelease(ROOT, MANIFEST_SHA);
+}
+
+async function main() {
   const result = await runCombined({
-    validate: () => validateRelease(ROOT, MANIFEST_SHA),
+    validate: validateKnownWindowsRelease,
     doctor: invokeDoctor,
     connect: connectExistingBroker
   });

@@ -57,7 +57,11 @@ export function makeReader(socket) {
     const trackRead = operation === 'track' && args?.action === 'list' && Object.keys(args).length === 1;
     const mixerRead = operation === 'mixer' && args?.action === 'get' && args.parameter_tag === 4000 &&
       typeof args.target_handle === 'string' && /^tgt_[0-9a-f]{32}$/.test(args.target_handle) && Object.keys(args).length === 3;
-    if (!statusRead && !trackRead && !mixerRead) return Promise.reject(err('REQUEST_NOT_ALLOWED'));
+    // One bounded, no-parameter mixer tree read is permitted for the separate type experiment.
+    const typeRead = operation === 'direct' && args?.action === 'get' && args.root === 'mixer' &&
+      args.max_nodes === 32 && args.max_depth === 1 && args.max_parameters === 0 &&
+      args.include_parameters === false && Object.keys(args).length === 6;
+    if (!statusRead && !trackRead && !mixerRead && !typeRead) return Promise.reject(err('REQUEST_NOT_ALLOWED'));
     if (broken || pending || socket.destroyed) return Promise.reject(err('PIPE_UNAVAILABLE'));
     const id = randomUUID().replaceAll('-', '');
     const payload = Buffer.from(JSON.stringify({ id, operation, arguments: args, client_protocol_version: 2 }), 'utf8');
@@ -106,15 +110,54 @@ function validateList(response) {
   return d;
 }
 
-// Returns anonymous per-channel flags. Equal snapshots do not prove no intervening changes; title-derived project_epoch
-// is not a project identity. Only read-only mocked use is tested on Linux; no real Windows/Cubase execution yet.
-export async function inspectWithReader(reader) {
+// Offline-match the mixer's shallow DirectAccess tree to an already validated track/list response.
+// Host-reported unique_name is raw metadata, not a verified track type or plugin identification.
+export function extractMixerTypes(response, channels) {
+  const d = response?.data, limits = d?.limits, t = d?.truncation, nodes = d?.nodes;
+  if (response?.status !== 'Ok' || d?.root !== 'mixer' || !Array.isArray(nodes) || nodes.length < 2 || nodes.length > 32 ||
+      !Number.isSafeInteger(d.base_object_id) || limits?.max_nodes !== 32 || limits.max_depth !== 1 ||
+      limits.max_parameters !== 0 || limits.include_parameters !== false || t?.queued_nodes_unvisited !== 0 ||
+      t.node_limit_children !== 0 || t.nodes_with_truncated_parameters !== 0 ||
+      !Number.isSafeInteger(t.depth_limit_children) || t.depth_limit_children < 0 || !Array.isArray(channels) || !channels.length)
+    throw err('TYPE_SNAPSHOT_INCOMPLETE');
+  const [root, ...children] = nodes;
+  if (!root || root.depth !== 0 || root.parent_id !== -1 || root.object_id !== d.base_object_id ||
+      nodes.some(n => !n || n.parameters_omitted !== true || !Array.isArray(n.parameters) || n.parameters.length !== 0))
+    throw err('TYPE_SNAPSHOT_INVALID');
+  const seen = new Map();
+  for (let index = 0; index < children.length; index++) {
+    const n = children[index];
+    if (n.depth !== 1 || n.parent_id !== d.base_object_id || !Number.isSafeInteger(n.object_id) ||
+        typeof n.unique_id !== 'string' || !n.unique_id || typeof n.unique_name !== 'string' ||
+        !/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(n.unique_name)) throw err('TYPE_SNAPSHOT_INVALID');
+    const match = channels.filter(c => c.runtime_id === n.object_id && c.unique_id === n.unique_id);
+    if (match.length !== 1) throw err('TYPE_SNAPSHOT_IDENTITY_MISMATCH');
+    const channel = match[0], prior = seen.get(n.object_id);
+    if (prior && (prior.unique_id !== n.unique_id || prior.unique_name !== n.unique_name))
+      throw err('TYPE_SNAPSHOT_AMBIGUOUS');
+    if (!prior && channel.bank_index !== index) throw err('TYPE_SNAPSHOT_IDENTITY_MISMATCH');
+    seen.set(n.object_id, { unique_id: n.unique_id, unique_name: n.unique_name });
+  }
+  if (seen.size !== channels.length || channels.some(c => !seen.has(c.runtime_id)))
+    throw err('TYPE_SNAPSHOT_IDENTITY_MISMATCH');
+  return { types: channels.map(c => seen.get(c.runtime_id).unique_name),
+    // Internal only: includes ephemeral IDs for comparing the two snapshots, never returned to console.
+    fingerprint: JSON.stringify(children.map(n => [n.object_id, n.unique_id, n.unique_name])) };
+}
+
+const TYPE_REQUEST = Object.freeze({ action: 'get', root: 'mixer', max_nodes: 32, max_depth: 1,
+  max_parameters: 0, include_parameters: false });
+
+// Values are sequential, not atomic; title-derived project_epoch is not a project identity.
+// The optional type experiment is synthetic-only; a previous flags-only version ran once on Windows.
+export async function inspectWithReader(reader, { includeTypes = false } = {}) {
   try {
     // Same pipe connection: this client remains active between status and track reads.
     // A successful status cannot authenticate the broker, lock the project, or undo handshake side effects.
     const driverEpoch = validateStatus(await reader.request('status', {}));
     const first = validateList(await reader.request('track', { action: 'list' }));
     if (first.selected.driver_epoch !== driverEpoch) throw err('DRIVER_EPOCH_CHANGED');
+    const firstTypes = includeTypes ? extractMixerTypes(await reader.request('direct', TYPE_REQUEST), first.channels) : null;
     const observations = [];
     for (const c of first.channels) {
       const reply = await reader.request('mixer', { action: 'get', parameter_tag: 4000, target_handle: c.handle });
@@ -131,8 +174,14 @@ export async function inspectWithReader(reader) {
     const fingerprint = d => JSON.stringify({ epoch: d.selected.project_epoch, driver: d.selected.driver_epoch, selected: d.selected.unique_id,
       channels: d.channels.map(c => [c.bank_index, c.unique_id, c.runtime_id]) });
     if (fingerprint(first) !== fingerprint(last)) throw err('CONTEXT_CHANGED');
+    if (includeTypes) {
+      const finalTypes = extractMixerTypes(await reader.request('direct', TYPE_REQUEST), last.channels);
+      if (firstTypes.fingerprint !== finalTypes.fingerprint) throw err('TYPE_SNAPSHOT_CHANGED');
+      observations.forEach((observation, i) => { observation.raw_unique_name = firstTypes.types[i]; });
+    }
     return { status: 'observed', observations, notes: [
       'Read-only samples of mixer channels only; values may be stale, incomplete, or change between reads.',
+      ...(includeTypes ? ['Raw unique names are host-reported metadata, not independently verified track or plugin types.'] : []),
       'No proof of full project selection, Nexus, identity, causality, or action safety.'
     ], verified: false, authorized: false };
   } finally { reader.close(); }

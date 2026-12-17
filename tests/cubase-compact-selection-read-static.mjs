@@ -17,4 +17,16 @@ assert.ok(mixerRead.includes('read = readParameter(resolved.root, resolved.objec
 assert.ok(mixerRead.includes('read.fresh = true'));
 assert.ok(mixerRead.includes("source: 'callback_mirror', fresh: false"));
 assert.ok(!mixerRead.includes('applyParameter('));
+// Metadata experiment: source routing and omitted-parameter branch only, not a real host read.
+const directRead = get(reads, '    private async Task<BrokerResponse> DirectReadAsync', '    private async Task<BrokerResponse> ProjectGetAsync');
+assert.ok(directRead.includes('"root", "max_nodes", "max_depth", "max_parameters", "include_parameters"'));
+assert.ok(directRead.includes('DriverReadAsync(request, "direct.get", read'));
+const snapshot = get(driver, 'function directObject(', 'function objectInTree(');
+assert.ok(snapshot.includes('if (!includeParameters) { result.parameters_omitted = true; return result; }'));
+assert.ok(snapshot.includes('includeParameters = args.include_parameters !== false'));
+assert.ok(snapshot.includes('unique_name: root.getObjectUniqueName'));
+assert.ok(snapshot.includes('node_limit_children: nodeLimited'));
+assert.ok(!snapshot.includes('applyParameter('));
+const directGet = get(driver, 'function directGet(args)', '\n\n// ---- plug-ins');
+assert.ok(directGet.includes('return directSnapshot(args)'));
 console.log('PASS: source checks only; no .NET, Cubase, actual parameter read or command dispatch.');
