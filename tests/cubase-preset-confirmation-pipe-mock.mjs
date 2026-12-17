@@ -1,7 +1,13 @@
-// TEST ONLY: loopback TCP broker. No Windows pipe, real Cubase, broker, MIDI, GUI or model.
+// TEST ONLY: one local fake server and client. Never connect to the real broker or Cubase.
+// Optional --windows-pipe-mock uses a fresh random test-only pipe per scenario; no endpoint is accepted from callers.
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import net from 'node:net';
 import { makePresetClient } from '../music-assistant/cubase-complete-adapter/diagnostics/preset-command-pipe-prototype.mjs';
+const args = process.argv.slice(2);
+if (args.length > 1 || (args.length === 1 && args[0] !== '--windows-pipe-mock')) throw new Error('Unsupported test argument');
+const windowsPipe = args.length === 1;
+if (windowsPipe && process.platform !== 'win32') throw new Error('The Windows named-pipe mock requires Windows');
 const fixed = { category: 'AddTrack', name: 'From Track Presets', action: 'execute' };
 const confirmation = 'a'.repeat(32), epoch = 'fictional-project-epoch', operation = '12345678-1234-1234-1234-123456789abc';
 const now = Date.parse('2026-01-01T00:00:00Z');
@@ -50,8 +56,17 @@ async function scenario(change, check, options = {}) {
       }
     });
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const socket = net.createConnection(server.address().port, '127.0.0.1');
+  // Fresh local-only endpoint for every scenario. No CLI/env override, discovery, fallback or reconnect.
+  // A random name is collision avoidance, NOT server authentication or an access-control boundary.
+  const prefix = String.raw`\\.\pipe\montag-preset-mock-`;
+  const endpoint = prefix + randomUUID();
+  assert.match(endpoint.slice(prefix.length), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    if (windowsPipe) server.listen(endpoint, resolve);
+    else server.listen(0, '127.0.0.1', resolve);
+  });
+  const socket = windowsPipe ? net.createConnection({ path: endpoint }) : net.createConnection(server.address().port, '127.0.0.1');
   const client = makePresetClient(socket, { timeoutMs: options.timeoutMs ?? 1000, clock: options.clock || (() => now) });
   try { await check(client, requests); assert.ok(connectionCount <= 1); }
   finally { socket.destroy(); for (const s of connections) s.destroy(); await new Promise(resolve => server.close(resolve)); }
@@ -112,4 +127,4 @@ for (const stage of [1, 2]) {
   await scenario((r, req, counts) => req.operation === 'command' && counts.commands === stage ? { testNoReply: true } : r,
     rejects('SOCKET_TIMEOUT', stage === 1 ? 3 : 6, 'unknown'), { timeoutMs: 50 });
 }
-console.log('PASS: local mock TCP broker only; no Windows named pipe, real broker, GUI, MIDI, Cubase or Nexus.');
+console.log(`PASS: ${windowsPipe ? 'Windows named-pipe' : 'local TCP'} mock only; no real broker, GUI, MIDI, Cubase or Nexus.`);
