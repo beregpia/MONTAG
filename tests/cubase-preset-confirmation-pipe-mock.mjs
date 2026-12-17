@@ -37,6 +37,7 @@ async function scenario(change, check, options = {}) {
       while (buffer.length >= 4 && buffer.length >= 4 + buffer.readUInt32BE(0)) {
         const n = buffer.readUInt32BE(0), request = JSON.parse(buffer.subarray(4, 4 + n).toString('utf8'));
         buffer = buffer.subarray(4 + n); requests.push(request);
+        options.onRequest?.(request);
         assert.equal(request.client_protocol_version, 2);
         if (request.operation === 'status') statusCount++;
         else if (request.operation === 'track') listCount++;
@@ -71,21 +72,72 @@ async function scenario(change, check, options = {}) {
   try { await check(client, requests); assert.ok(connectionCount <= 1); }
   finally { socket.destroy(); for (const s of connections) s.destroy(); await new Promise(resolve => server.close(resolve)); }
 }
+async function runSynthetic(client, approved = true) {
+  const candidate = await client.prepare();
+  return candidate.status === 'candidate' ? client.confirm(candidate, approved) : candidate;
+}
 await scenario(null, async (client, requests) => {
-  const result = await client.run(true);
-  assert.deepEqual(result, { status: 'response', reply_status: 'Unverified', outcome: 'unknown', verified: false });
+  const result = await runSynthetic(client);
+  assert.deepEqual(result, { status: 'response', reply_status: 'Unverified', outcome: 'unknown', verified: false, authorized: false });
   assert.deepEqual(requests.map(r => r.operation), ['status', 'track', 'command', 'status', 'track', 'command']);
   assert.equal(requests[2].confirmation_id, undefined); assert.equal(requests[5].confirmation_id, confirmation);
   assert.ok(requests.every(r => !('operation_id' in r)));
   assert.ok(!JSON.stringify(result).includes(confirmation)); assert.ok(!JSON.stringify(result).includes('fictional-uid'));
-  assert.equal((await client.run(true)).reason, 'ALREADY_USED'); assert.equal(requests.length, 6);
+  assert.equal((await client.prepare()).reason, 'ALREADY_USED'); assert.equal(requests.length, 6);
 });
 await scenario(null, async (client, requests) => {
-  const r = await client.run(false); assert.equal(r.reason, 'APPROVAL_MISSING'); assert.equal(r.outcome, 'not_started'); assert.equal(requests.length, 0);
+  const candidate = await client.prepare();
+  assert.equal(candidate.status, 'candidate'); assert.equal(candidate.risk, 'Confirm');
+  assert.equal(candidate.classified, false); assert.equal(candidate.authorized, false);
+  assert.deepEqual(candidate.arguments, fixed); assert.equal(candidate.command_id, 'cmd-57653eb8e5b237714eea');
+  assert.equal(candidate.expires_at, new Date(now + 300000).toISOString());
+  assert.deepEqual(candidate.context, { project_epoch: epoch, driver_epoch: 3, selected_unique_id: 'fictional-uid', visible_channel_count: 1 });
+  assert.ok(Object.isFrozen(candidate) && Object.isFrozen(candidate.context) && Object.isFrozen(candidate.arguments));
+  assert.ok(!JSON.stringify(candidate).includes(confirmation));
+  assert.deepEqual(requests.map(r => r.operation), ['status', 'track', 'command']);
+  assert.ok(requests.every(r => !r.confirmation_id));
+  const cancelled = client.cancel(); assert.equal(cancelled.reason, 'CANCELLED'); assert.equal(cancelled.outcome, 'not_started');
+  assert.equal((await client.confirm(candidate, true)).reason, 'NOT_AWAITING_CONFIRMATION'); assert.equal(requests.length, 3);
 });
+await scenario(null, async (client, requests) => {
+  const candidate = await client.prepare();
+  const r = await client.confirm({ ...candidate }, true); // Same visible data, different object.
+  assert.equal(r.reason, 'APPROVAL_MISSING'); assert.equal(r.outcome, 'not_started');
+  assert.equal(requests.length, 3); assert.equal((await client.confirm(candidate, true)).reason, 'NOT_AWAITING_CONFIRMATION');
+});
+await scenario(null, async (client, requests) => {
+  const r = await runSynthetic(client, false); assert.equal(r.reason, 'APPROVAL_MISSING'); assert.equal(r.outcome, 'not_started'); assert.equal(requests.length, 3);
+});
+await scenario(null, async (client, requests) => {
+  const first = client.prepare();
+  assert.equal((await client.prepare()).reason, 'ALREADY_USED');
+  const cancelled = client.cancel(); assert.equal(cancelled.reason, 'CANCELLED');
+  await first; assert.ok(requests.every(r => !r.confirmation_id));
+});
+let signalPlan;
+const planReceived = new Promise(resolve => { signalPlan = resolve; });
+await scenario((r, req) => req.operation === 'command' ? { testNoReply: true } : r, async (client, requests) => {
+  const first = client.prepare(); await planReceived;
+  const cancellation = client.cancel(); assert.equal(cancellation.reason, 'CANCELLED');
+  assert.equal(cancellation.outcome, 'unknown');
+  const r = await first; assert.equal(r.outcome, 'unknown'); assert.equal(requests.length, 3);
+}, { onRequest: req => { if (req.operation === 'command') signalPlan(); } });
+await scenario(null, async (client, requests) => {
+  const candidate = await client.prepare();
+  const first = client.confirm(candidate, true);
+  const cancellation = client.cancel(); assert.equal(cancellation.reason, 'CONFIRMATION_IN_PROGRESS');
+  assert.equal(cancellation.outcome, 'unknown'); await first;
+  assert.equal(requests.filter(r => r.confirmation_id).length, 1);
+});
+let current = now;
+await scenario(null, async (client, requests) => {
+  const candidate = await client.prepare(); current = now + 300001;
+  const r = await client.confirm(candidate, true); assert.equal(r.reason, 'PLAN_EXPIRED');
+  assert.equal(r.outcome, 'not_started'); assert.equal(requests.length, 3);
+}, { clock: () => current });
 const rejects = (code, count, outcome = 'not_started') => async (client, requests) => {
-  const r = await client.run(true); assert.equal(r.reason, code); assert.equal(r.outcome, outcome); assert.equal(requests.length, count);
-  assert.equal((await client.run(true)).reason, 'ALREADY_USED');
+  const r = await runSynthetic(client); assert.equal(r.reason, code); assert.equal(r.outcome, outcome); assert.equal(requests.length, count);
+  assert.equal((await client.prepare()).reason, 'ALREADY_USED');
 };
 await scenario((r, req) => { if (req.operation === 'status') r.data.driver_online = false; return r; }, rejects('HOST_STATUS_UNSUPPORTED_OR_UNREADY', 1));
 await scenario((r, req) => { if (req.operation === 'track') r.data.bank_truncated = true; return r; }, rejects('LIST_INCOMPLETE_OR_UNSUPPORTED', 2));
@@ -100,20 +152,22 @@ for (const changePlan of [
 await scenario((r, req, counts) => { if (req.operation === 'status' && counts.statusCount === 2) r.data.driver_epoch = 4; return r; }, rejects('DRIVER_EPOCH_CHANGED', 4));
 await scenario((r, req, counts) => { if (req.operation === 'track' && counts.listCount === 2) r.data.selected.project_epoch = r.data.channels[0].project_epoch = 'different'; return r; }, rejects('CONTEXT_CHANGED', 5));
 await scenario((r, req, counts) => { if (req.operation === 'command' && counts.commands === 2) return null; return r; }, async (client, requests) => {
-  const r = await client.run(true); assert.equal(r.outcome, 'unknown'); assert.ok(['SOCKET_ENDED', 'SOCKET_CLOSED', 'SOCKET_ERROR'].includes(r.reason));
-  assert.equal(requests.length, 6); assert.equal((await client.run(true)).reason, 'ALREADY_USED');
+  const r = await runSynthetic(client); assert.equal(r.outcome, 'unknown'); assert.ok(['SOCKET_ENDED', 'SOCKET_CLOSED', 'SOCKET_ERROR'].includes(r.reason));
+  assert.equal(requests.length, 6); assert.equal((await client.prepare()).reason, 'ALREADY_USED');
 });
 await scenario((r, req, counts) => { if (req.operation === 'command' && counts.commands === 1) return null; return r; }, async (client, requests) => {
-  const r = await client.run(true); assert.equal(r.outcome, 'unknown'); assert.equal(requests.length, 3);
-  assert.equal((await client.run(true)).reason, 'ALREADY_USED');
+  const r = await runSynthetic(client); assert.equal(r.outcome, 'unknown'); assert.equal(requests.length, 3);
+  assert.equal((await client.prepare()).reason, 'ALREADY_USED');
 });
 await scenario((r, req, counts) => { if (req.operation === 'command' && counts.commands === 1) r.id = 'wrong'; return r; }, rejects('RESPONSE_ID_MISMATCH', 3, 'unknown'));
 await scenario(null, async (client, requests) => {
-  const first = client.run(true); const concurrent = await client.run(true);
-  assert.equal(concurrent.reason, 'ALREADY_USED'); await first; assert.equal(requests.filter(r => r.confirmation_id).length, 1);
+  const candidate = await client.prepare();
+  const first = client.confirm(candidate, true); const concurrent = await client.confirm(candidate, true);
+  assert.equal(concurrent.reason, 'NOT_AWAITING_CONFIRMATION'); assert.equal(concurrent.outcome, 'unknown');
+  await first; assert.equal(requests.filter(r => r.confirmation_id).length, 1);
 });
 let calls = 0;
-await scenario(null, rejects('PLAN_EXPIRED', 5), { clock: () => ++calls === 1 ? now : now + 300001 });
+await scenario(null, rejects('PLAN_EXPIRED', 5), { clock: () => ++calls < 3 ? now : now + 300001 });
 // Invalid frames and silence at each potentially mutating stage must not trigger a retry.
 for (const [raw, reason] of [
   [Buffer.alloc(4), 'INVALID_RESPONSE_LENGTH'],

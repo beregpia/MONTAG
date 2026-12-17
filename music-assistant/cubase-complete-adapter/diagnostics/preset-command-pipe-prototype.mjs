@@ -71,38 +71,77 @@ function proposal(reply, epoch, now) {
   return { confirmationId: p.confirmation_id, expires };
 }
 
-// Returns a client with one one-shot method. Its boolean is merely a synthetic test control, not consent.
+// Fictional two-stage protocol study only. No UI exists here: a boolean, a candidate object, and
+// a caller saying it displayed the plan cannot establish informed human consent. Never use with a real broker.
 export function makePresetClient(socket, { timeoutMs = TIMEOUT, clock = () => Date.now() } = {}) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > TIMEOUT) throw new TypeError('invalid timeout');
-  const pipe = framed(socket, timeoutMs); let used = false;
-  async function run(syntheticApproval = false) {
-    if (used) return { status: 'stopped', reason: 'ALREADY_USED', outcome: 'not_started', verified: false };
-    used = true; let stage = 'preflight', safeToCommit = false;
+  const pipe = framed(socket, timeoutMs);
+  let phase = 'new', stage = 'preflight', pending = null;
+  const stopped = (reason, outcome = 'not_started') => ({ status: 'stopped', reason, outcome, verified: false, authorized: false });
+  const code = error => typeof error?.code === 'string' && /^[A-Z0-9_]{1,80}$/.test(error.code) ? error.code : 'UNEXPECTED_ERROR';
+  function finish() { phase = 'done'; pending = null; pipe.close(); }
+
+  async function prepare() {
+    if (phase !== 'new') return stopped('ALREADY_USED', 'unknown');
+    phase = 'preparing';
     try {
-      if (syntheticApproval !== true) throw err('APPROVAL_MISSING');
-      const epoch = validateStatus(await pipe.request('status', {}));
+      const driverEpoch = validateStatus(await pipe.request('status', {}));
       const first = validateList(await pipe.request('track', { action: 'list' }));
-      if (first.selected.driver_epoch !== epoch) throw err('DRIVER_EPOCH_CHANGED');
+      if (first.selected.driver_epoch !== driverEpoch) throw err('DRIVER_EPOCH_CHANGED');
       stage = 'plan_attempted';
       const reply = await pipe.request('command', { ...expected });
       const p = proposal(reply, first.selected.project_epoch, clock());
-      safeToCommit = true;
-      if (validateStatus(await pipe.request('status', {})) !== epoch) throw err('DRIVER_EPOCH_CHANGED');
+      // Return selected fields only, never confirmation ID or the broker's free-form summary.
+      // Context identifiers are still untrusted text, not reliable identity or a project lock.
+      const candidate = Object.freeze({
+        status: 'candidate', operation: 'command.execute', arguments: expected,
+        command_id: commandId, risk: 'Confirm', classified: false,
+        expires_at: new Date(p.expires).toISOString(),
+        context: Object.freeze({ project_epoch: first.selected.project_epoch, driver_epoch: driverEpoch,
+          selected_unique_id: first.selected.unique_id, visible_channel_count: first.channels.length }),
+        warning: 'Synthetic only. The command effect, context and server identity are not verified.',
+        verified: false, authorized: false
+      });
+      pending = { candidate, confirmationId: p.confirmationId, expires: p.expires,
+        driverEpoch, fingerprint: fingerprint(first) };
+      phase = 'awaiting_confirmation';
+      return candidate;
+    } catch (error) {
+      const result = stopped(code(error), stage === 'plan_attempted' ? 'unknown' : 'not_started');
+      finish(); return result;
+    }
+  }
+
+  async function confirm(candidate, syntheticApproval = false) {
+    if (phase !== 'awaiting_confirmation') return stopped('NOT_AWAITING_CONFIRMATION', 'unknown');
+    // Reserve before any await; no parallel confirmation can use this candidate.
+    phase = 'confirming';
+    try {
+      if (candidate !== pending.candidate || syntheticApproval !== true) throw err('APPROVAL_MISSING');
+      let now = clock();
+      if (!Number.isFinite(now) || now >= pending.expires) throw err('PLAN_EXPIRED');
+      if (validateStatus(await pipe.request('status', {})) !== pending.driverEpoch) throw err('DRIVER_EPOCH_CHANGED');
       const last = validateList(await pipe.request('track', { action: 'list' }));
-      if (fingerprint(first) !== fingerprint(last)) throw err('CONTEXT_CHANGED');
-      const now = clock();
-      if (!Number.isFinite(now) || now >= p.expires) throw err('PLAN_EXPIRED');
-      // No retries. Mark this first: any socket failure from this point is conservatively an unknown outcome.
+      if (fingerprint(last) !== pending.fingerprint) throw err('CONTEXT_CHANGED');
+      now = clock();
+      if (!Number.isFinite(now) || now >= pending.expires) throw err('PLAN_EXPIRED');
+      // No retries. Conservatively mark the outcome unknown before starting any write.
       stage = 'confirmation_attempted';
-      const result = await pipe.request('command', { ...expected }, p.confirmationId);
+      const result = await pipe.request('command', { ...expected }, pending.confirmationId);
       const replyStatus = ['Ok', 'Error', 'Offline', 'Unsupported', 'Unverified', 'RequiresConfirmation'].includes(result?.status) ? result.status : 'unknown';
       const outcome = ['not_started', 'not_applied', 'applied', 'unknown', 'not_applicable'].includes(result?.execution_state) ? result.execution_state : 'unknown';
-      return { status: 'response', reply_status: replyStatus, outcome, verified: false };
+      return { status: 'response', reply_status: replyStatus, outcome, verified: false, authorized: false };
     } catch (error) {
-      const reason = typeof error?.code === 'string' && /^[A-Z0-9_]{1,80}$/.test(error.code) ? error.code : 'UNEXPECTED_ERROR';
-      const unknown = stage === 'confirmation_attempted' || (stage === 'plan_attempted' && !safeToCommit);
-      return { status: 'stopped', reason, outcome: unknown ? 'unknown' : 'not_started', verified: false };
-    } finally { pipe.close(); }
+      return stopped(code(error), stage === 'confirmation_attempted' ? 'unknown' : 'not_started');
+    } finally { finish(); }
   }
-  return { run };
+
+  function cancel() {
+    if (phase === 'confirming') return stopped('CONFIRMATION_IN_PROGRESS', 'unknown');
+    if (phase === 'done') return stopped('ALREADY_USED', 'unknown');
+    const uncertain = phase === 'preparing' && stage === 'plan_attempted';
+    finish();
+    return stopped('CANCELLED', uncertain ? 'unknown' : 'not_started');
+  }
+  return { prepare, confirm, cancel };
 }
