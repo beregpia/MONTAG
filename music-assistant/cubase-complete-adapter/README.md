@@ -150,7 +150,9 @@ OCR языка `ru` вернул 0 точных совпадений с `MIDI`; 
 `diagnostics/vision-freshness-prototype.mjs` проверяет фиктивные данные о свежести
 и совпадении контекста до/после анализа; порог произвольный, происхождение данных
 не подтверждается, разрешение на ввод всегда ложно. Не подключён к broker. Тест:
-`node tests/cubase-vision-freshness-evidence.mjs`.
+`node tests/cubase-vision-freshness-evidence.mjs`. Анализ исходников выявил,
+что текущая метка проекта основана на процессе и заголовке окна, а не уникальном
+ID проекта; модельный пример: `node tests/cubase-project-epoch-evidence.mjs`.
 
 `diagnostics/inspect-click-preflight.ps1` — read-only предварительный тест
 координат для одного ранее наблюдавшегося расположения диалога. Он сообщает DPI,
