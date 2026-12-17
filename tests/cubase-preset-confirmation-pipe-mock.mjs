@@ -1,0 +1,100 @@
+// TEST ONLY: loopback TCP broker. No Windows pipe, real Cubase, broker, MIDI, GUI or model.
+import assert from 'node:assert/strict';
+import net from 'node:net';
+import { makePresetClient } from '../music-assistant/cubase-complete-adapter/diagnostics/preset-command-pipe-prototype.mjs';
+const fixed = { category: 'AddTrack', name: 'From Track Presets', action: 'execute' };
+const confirmation = 'a'.repeat(32), epoch = 'fictional-project-epoch', operation = '12345678-1234-1234-1234-123456789abc';
+const now = Date.parse('2026-01-01T00:00:00Z');
+const status = () => ({ cubase_running: true, cubase_version: '15.0.6', broker_online: true, driver_online: true,
+  connection_state: 'ready', broker_release_id: 'montag-experimental-a5f8cf0', release_mismatch: false,
+  pipe_protocol_version: 2, driver_contract_version: 2,
+  driver_build_id: 'b9f9d53adc68337f35104e7172daae98d333fe227556bfa1d00a75b7524a1384', driver_epoch: 3,
+  midi_input_available: true, midi_output_available: true, loopmidi_process_running: true,
+  loopmidi_autostart_attempted: false, cubase_restart_required: false });
+const list = () => ({ scope: 'vst_mixer', bank_truncated: false, available_channel_count: 1,
+  selected: { unique_id: 'fictional-uid', project_epoch: epoch, driver_epoch: 3 },
+  channels: [{ unique_id: 'fictional-uid', runtime_id: 20, bank_index: 0, handle: 'tgt_' + 'b'.repeat(32),
+    project_epoch: epoch, driver_epoch: 3 }] });
+const plan = () => ({ status: 'RequiresConfirmation', execution_state: 'not_started', data: {
+  confirmation_id: confirmation, operation: 'command.execute', risk: 'Confirm', operation_id: operation,
+  plan_hash: 'c'.repeat(64), arguments_hash: 'd'.repeat(64), expires_at: new Date(now + 300000).toISOString(),
+  plan: { operation: 'command.execute', risk: 'Confirm', classified: false, arguments: { ...fixed },
+    targets: { project_epoch: epoch, command: 'cmd-57653eb8e5b237714eea' } }
+} });
+async function scenario(change, check, options = {}) {
+  const requests = [], connections = new Set(); let statusCount = 0, listCount = 0, commands = 0, connectionCount = 0;
+  const server = net.createServer(socket => {
+    connectionCount++; connections.add(socket); socket.on('close', () => connections.delete(socket));
+    let buffer = Buffer.alloc(0);
+    socket.on('data', chunk => {
+      buffer = Buffer.concat([buffer, chunk]);
+      while (buffer.length >= 4 && buffer.length >= 4 + buffer.readUInt32BE(0)) {
+        const n = buffer.readUInt32BE(0), request = JSON.parse(buffer.subarray(4, 4 + n).toString('utf8'));
+        buffer = buffer.subarray(4 + n); requests.push(request);
+        assert.equal(request.client_protocol_version, 2);
+        if (request.operation === 'status') statusCount++;
+        else if (request.operation === 'track') listCount++;
+        else if (request.operation === 'command') { commands++; assert.deepEqual(request.arguments, fixed); }
+        else throw new Error('unexpected operation');
+        let reply = request.operation === 'status' ? { status: 'Ok', data: status() } :
+          request.operation === 'track' ? { status: 'Ok', data: list() } : commands === 1 ? plan() :
+          { status: 'Unverified', execution_state: 'unknown' };
+        reply = { id: request.id, ...reply };
+        if (change) reply = change(reply, request, { statusCount, listCount, commands });
+        if (reply === null) { socket.destroy(); return; }
+        const payload = Buffer.from(JSON.stringify(reply)), frame = Buffer.alloc(payload.length + 4);
+        frame.writeUInt32BE(payload.length); payload.copy(frame, 4);
+        socket.write(frame.subarray(0, 2)); socket.write(frame.subarray(2, 9)); socket.write(frame.subarray(9));
+      }
+    });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const socket = net.createConnection(server.address().port, '127.0.0.1');
+  const client = makePresetClient(socket, { timeoutMs: 1000, clock: options.clock || (() => now) });
+  try { await check(client, requests); assert.ok(connectionCount <= 1); }
+  finally { socket.destroy(); for (const s of connections) s.destroy(); await new Promise(resolve => server.close(resolve)); }
+}
+await scenario(null, async (client, requests) => {
+  const result = await client.run(true);
+  assert.deepEqual(result, { status: 'response', reply_status: 'Unverified', outcome: 'unknown', verified: false });
+  assert.deepEqual(requests.map(r => r.operation), ['status', 'track', 'command', 'status', 'track', 'command']);
+  assert.equal(requests[2].confirmation_id, undefined); assert.equal(requests[5].confirmation_id, confirmation);
+  assert.ok(requests.every(r => !('operation_id' in r)));
+  assert.ok(!JSON.stringify(result).includes(confirmation)); assert.ok(!JSON.stringify(result).includes('fictional-uid'));
+  assert.equal((await client.run(true)).reason, 'ALREADY_USED'); assert.equal(requests.length, 6);
+});
+await scenario(null, async (client, requests) => {
+  const r = await client.run(false); assert.equal(r.reason, 'APPROVAL_MISSING'); assert.equal(r.outcome, 'not_started'); assert.equal(requests.length, 0);
+});
+const rejects = (code, count, outcome = 'not_started') => async (client, requests) => {
+  const r = await client.run(true); assert.equal(r.reason, code); assert.equal(r.outcome, outcome); assert.equal(requests.length, count);
+  assert.equal((await client.run(true)).reason, 'ALREADY_USED');
+};
+await scenario((r, req) => { if (req.operation === 'status') r.data.driver_online = false; return r; }, rejects('HOST_STATUS_UNSUPPORTED_OR_UNREADY', 1));
+await scenario((r, req) => { if (req.operation === 'track') r.data.bank_truncated = true; return r; }, rejects('LIST_INCOMPLETE_OR_UNSUPPORTED', 2));
+for (const changePlan of [
+  p => { p.plan.arguments.name = 'Track Preset: Open Browser'; },
+  p => { p.plan.arguments.extra = 1; },
+  p => { p.plan.targets.command = 'other'; },
+  p => { p.plan.targets.project_epoch = 'wrong'; },
+  p => { p.confirmation_id = 'invalid'; },
+  p => { p.expires_at = new Date(now).toISOString(); }
+]) await scenario((r, req, counts) => { if (req.operation === 'command' && counts.commands === 1) changePlan(r.data); return r; }, rejects('PLAN_UNEXPECTED', 3, 'unknown'));
+await scenario((r, req, counts) => { if (req.operation === 'status' && counts.statusCount === 2) r.data.driver_epoch = 4; return r; }, rejects('DRIVER_EPOCH_CHANGED', 4));
+await scenario((r, req, counts) => { if (req.operation === 'track' && counts.listCount === 2) r.data.selected.project_epoch = r.data.channels[0].project_epoch = 'different'; return r; }, rejects('CONTEXT_CHANGED', 5));
+await scenario((r, req, counts) => { if (req.operation === 'command' && counts.commands === 2) return null; return r; }, async (client, requests) => {
+  const r = await client.run(true); assert.equal(r.outcome, 'unknown'); assert.ok(['SOCKET_ENDED', 'SOCKET_CLOSED', 'SOCKET_ERROR'].includes(r.reason));
+  assert.equal(requests.length, 6); assert.equal((await client.run(true)).reason, 'ALREADY_USED');
+});
+await scenario((r, req, counts) => { if (req.operation === 'command' && counts.commands === 1) return null; return r; }, async (client, requests) => {
+  const r = await client.run(true); assert.equal(r.outcome, 'unknown'); assert.equal(requests.length, 3);
+  assert.equal((await client.run(true)).reason, 'ALREADY_USED');
+});
+await scenario((r, req, counts) => { if (req.operation === 'command' && counts.commands === 1) r.id = 'wrong'; return r; }, rejects('RESPONSE_ID_MISMATCH', 3, 'unknown'));
+await scenario(null, async (client, requests) => {
+  const first = client.run(true); const concurrent = await client.run(true);
+  assert.equal(concurrent.reason, 'ALREADY_USED'); await first; assert.equal(requests.filter(r => r.confirmation_id).length, 1);
+});
+let calls = 0;
+await scenario(null, rejects('PLAN_EXPIRED', 5), { clock: () => ++calls === 1 ? now : now + 300001 });
+console.log('PASS: local mock TCP broker only; no Windows named pipe, real broker, GUI, MIDI, Cubase or Nexus.');
