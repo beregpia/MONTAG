@@ -61,7 +61,11 @@ export function makeReader(socket) {
     const typeRead = operation === 'direct' && args?.action === 'get' && args.root === 'mixer' &&
       args.max_nodes === 32 && args.max_depth === 1 && args.max_parameters === 0 &&
       args.include_parameters === false && Object.keys(args).length === 6;
-    if (!statusRead && !trackRead && !mixerRead && !typeRead) return Promise.reject(err('REQUEST_NOT_ALLOWED'));
+    // Dedicated bounded, parameter-free tree read for the separate selected-slot experiment.
+    const slotTreeRead = operation === 'direct' && args?.action === 'get' && args.root === 'selected_track' &&
+      args.max_nodes === 128 && args.max_depth === 2 && args.max_parameters === 0 &&
+      args.include_parameters === false && Object.keys(args).length === 6;
+    if (!statusRead && !trackRead && !mixerRead && !typeRead && !slotTreeRead) return Promise.reject(err('REQUEST_NOT_ALLOWED'));
     if (broken || pending || socket.destroyed) return Promise.reject(err('PIPE_UNAVAILABLE'));
     const id = randomUUID().replaceAll('-', '');
     const payload = Buffer.from(JSON.stringify({ id, operation, arguments: args, client_protocol_version: 2 }), 'utf8');
@@ -76,7 +80,7 @@ export function makeReader(socket) {
   return { request, close: () => { broken = true; socket.destroy(); } };
 }
 
-function validateStatus(response) {
+export function validateStatus(response) {
   const d = response?.data;
   if (response?.status !== 'Ok' || d?.cubase_running !== true || d.cubase_version !== '15.0.6' ||
       d.broker_online !== true || d.driver_online !== true || d.connection_state !== 'ready' ||
@@ -89,7 +93,7 @@ function validateStatus(response) {
   return d.driver_epoch;
 }
 
-function validateList(response) {
+export function validateList(response) {
   const d = response?.data;
   if (response?.status !== 'Ok' || !d || d.scope !== 'vst_mixer' || d.bank_truncated !== false ||
       !Array.isArray(d.channels) || d.channels.length === 0 || d.channels.length > MAX_CHANNELS ||
