@@ -1,5 +1,6 @@
 // Offline static/synthetic study only. Never queries the user's catalog, .NET, MIDI or Cubase.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 const base = 'music-assistant/cubase-complete-adapter/source/src/';
 const read = file => readFileSync(base + file, 'utf8');
@@ -34,4 +35,10 @@ const imaginary = Array.from({ length: 11 }, (_, i) => ({ category: 'Presets', n
 const matches = imaginary.filter(x => x.category.toLowerCase().includes('preset') || x.name.toLowerCase().includes('preset'));
 assert.equal(matches.slice(0, 10).length, 10); assert.ok(!matches.slice(0, 10).some(x => x.name === 'Potential chooser'));
 assert.equal(matches.length, 11);
+// The reported candidate ID matches the source's algorithm for exactly this category/name. This does
+// not establish what the command does or that the driver binding actually opens the desired dialog.
+assert.ok(catalog.includes(String.raw`category + "\0" + name`));
+const candidate = 'cmd-' + createHash('sha256').update('AddTrack\0From Track Presets', 'utf8').digest('hex').slice(0, 20);
+assert.equal(candidate, 'cmd-57653eb8e5b237714eea');
+assert.notEqual(candidate, 'cmd-2a48084bc128f858fafd'); // Preset / Track Preset: Open Browser is different.
 console.log('PASS: static and synthetic only; no real catalog, .NET, Windows, driver, broker, Cubase or actions.');
