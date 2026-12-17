@@ -9,6 +9,12 @@ const channels = [
   { unique_id: 'uid1', runtime_id: 11, bank_index: 0, handle: handles[0], project_epoch: 'epoch', driver_epoch: 3 },
   { unique_id: 'uid2', runtime_id: 12, bank_index: 1, handle: handles[1], project_epoch: 'epoch', driver_epoch: 3 },
 ];
+const status = () => ({ cubase_running: true, cubase_version: '15.0.6', broker_online: true,
+  driver_online: true, connection_state: 'ready', broker_release_id: 'montag-experimental-a5f8cf0',
+  release_mismatch: false, pipe_protocol_version: 2, driver_contract_version: 2,
+  driver_build_id: 'b9f9d53adc68337f35104e7172daae98d333fe227556bfa1d00a75b7524a1384', driver_epoch: 3,
+  midi_input_available: true, midi_output_available: true, loopmidi_process_running: true,
+  loopmidi_autostart_attempted: false, cubase_restart_required: false });
 const list = () => ({ scope: 'vst_mixer', bank_truncated: false, available_channel_count: channels.length,
   channels: structuredClone(channels), selected: { unique_id: 'uid1', project_epoch: 'epoch', driver_epoch: 3 } });
 const read = handle => { const c = channels.find(x => x.handle === handle); return {
@@ -29,7 +35,8 @@ async function scenario(change, assertResult) {
         const request = JSON.parse(buffer.subarray(4, 4 + length).toString('utf8'));
         buffer = buffer.subarray(4 + length); requests.push(request);
         if (request.operation === 'track') listCount++;
-        let reply = { id: request.id, status: 'Ok', data: request.operation === 'track' ? list() : read(request.arguments.target_handle) };
+        let reply = { id: request.id, status: 'Ok', data: request.operation === 'status' ? status() :
+          request.operation === 'track' ? list() : read(request.arguments.target_handle) };
         reply = change ? change(reply, request, listCount) : reply;
         const bytes = Buffer.from(JSON.stringify(reply)); const frame = Buffer.alloc(4 + bytes.length);
         frame.writeUInt32BE(bytes.length, 0); bytes.copy(frame, 4);
@@ -51,7 +58,7 @@ const success = async (reader, reqs) => {
   assert.equal(result.status, 'observed'); assert.equal(result.verified, false); assert.equal(result.authorized, false);
   assert.deepEqual(result.observations.map(x => x.selected_flag), [1, 0]);
   assert.deepEqual(result.observations.map(x => x.primary_candidate), [true, false]);
-  assert.deepEqual(reqs.map(x => [x.operation, x.arguments.action]), [['track','list'], ['mixer','get'], ['mixer','get'], ['track','list']]);
+  assert.deepEqual(reqs.map(x => [x.operation, x.arguments.action]), [['status',undefined], ['track','list'], ['mixer','get'], ['mixer','get'], ['track','list']]);
   assert.ok(reqs.every(x => x.client_protocol_version === 2));
   assert.ok(!JSON.stringify(result).includes('uid1')); assert.ok(!JSON.stringify(result).includes('tgt_'));
 };
@@ -61,9 +68,16 @@ await scenario((reply, req) => { if (req.operation === 'mixer') reply.data.proce
   assert.deepEqual(result.observations.map(x => x.selected_flag), [1, 1]); assert.equal(result.authorized, false);
 });
 const rejects = code => async reader => assert.rejects(inspectWithReader(reader), e => e.code === code);
+await scenario((reply, req) => { if (req.operation === 'status') reply.data.driver_online = false; return reply; }, async (reader, reqs) => {
+  await assert.rejects(inspectWithReader(reader), e => e.code === 'HOST_STATUS_UNSUPPORTED_OR_UNREADY');
+  assert.deepEqual(reqs.map(x => x.operation), ['status']);
+});
+await scenario((reply, req) => { if (req.operation === 'status') reply.data.broker_release_id = 'other'; return reply; }, rejects('HOST_STATUS_UNSUPPORTED_OR_UNREADY'));
+await scenario((reply, req) => { if (req.operation === 'status') reply.data.loopmidi_autostart_attempted = true; return reply; }, rejects('HOST_STATUS_UNSUPPORTED_OR_UNREADY'));
+await scenario((reply, req) => { if (req.operation === 'status') reply.data.driver_epoch = 4; return reply; }, rejects('DRIVER_EPOCH_CHANGED'));
 await scenario((reply, req) => { if (req.operation === 'mixer') reply.data = { fresh: false }; return reply; }, async (reader, reqs) => {
   await assert.rejects(inspectWithReader(reader), e => e.code === 'SELECTION_READ_UNAVAILABLE_OR_STALE');
-  assert.deepEqual(reqs.map(x => x.operation), ['track', 'mixer']);
+  assert.deepEqual(reqs.map(x => x.operation), ['status', 'track', 'mixer']);
 });
 await scenario((reply, req) => { if (req.operation === 'mixer') reply.data.parameter_tag = 1024; return reply; }, rejects('SELECTION_READ_UNAVAILABLE_OR_STALE'));
 await scenario((reply, req) => { if (req.operation === 'mixer') reply.data.target.unique_id = 'wrong'; return reply; }, rejects('SELECTION_READ_UNAVAILABLE_OR_STALE'));

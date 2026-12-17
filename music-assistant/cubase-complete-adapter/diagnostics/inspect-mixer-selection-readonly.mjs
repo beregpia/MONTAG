@@ -1,6 +1,7 @@
 // Diagnostic only: sequential read requests to the already-running local Cubase Complete broker.
-// Does not start a broker, send input, change Cubase, or save response data. Broker-side state/logging may change.
-// The pipe endpoint could be impersonated; observations are not atomic or guaranteed complete.
+// Does not start a broker, send GUI input, request Cubase writes, or save response data.
+// The broker's MIDI handshake may start loopMIDI if ports are unavailable; internal state/logging may change.
+// The driver can retry reads internally; the pipe endpoint could be impersonated. Observations are not atomic.
 // This script never authorizes a write and is NOT integrated with MCP or its broker.
 import net from 'node:net';
 import { randomUUID } from 'node:crypto';
@@ -11,6 +12,8 @@ const PIPE = String.raw`\\.\pipe\CubaseCompleteMcp.v2`;
 const MAX_REPLY_BYTES = 1024 * 1024;
 const MAX_CHANNELS = 8;
 const TIMEOUT_MS = 12000;
+const EXPECTED_RELEASE = 'montag-experimental-a5f8cf0';
+const EXPECTED_DRIVER_BUILD = 'b9f9d53adc68337f35104e7172daae98d333fe227556bfa1d00a75b7524a1384';
 const err = code => Object.assign(new Error(code), { code });
 
 // Test code may inject a stream; the executable entry point always uses the fixed Windows named pipe.
@@ -50,10 +53,11 @@ export function makeReader(socket) {
 
   function request(operation, args) {
     // A closed allowlist: the client cannot issue any mutation or arbitrary broker request.
+    const statusRead = operation === 'status' && args && Object.keys(args).length === 0;
     const trackRead = operation === 'track' && args?.action === 'list' && Object.keys(args).length === 1;
     const mixerRead = operation === 'mixer' && args?.action === 'get' && args.parameter_tag === 4000 &&
       typeof args.target_handle === 'string' && /^tgt_[0-9a-f]{32}$/.test(args.target_handle) && Object.keys(args).length === 3;
-    if (!trackRead && !mixerRead) return Promise.reject(err('REQUEST_NOT_ALLOWED'));
+    if (!statusRead && !trackRead && !mixerRead) return Promise.reject(err('REQUEST_NOT_ALLOWED'));
     if (broken || pending || socket.destroyed) return Promise.reject(err('PIPE_UNAVAILABLE'));
     const id = randomUUID().replaceAll('-', '');
     const payload = Buffer.from(JSON.stringify({ id, operation, arguments: args, client_protocol_version: 2 }), 'utf8');
@@ -66,6 +70,19 @@ export function makeReader(socket) {
     });
   }
   return { request, close: () => { broken = true; socket.destroy(); } };
+}
+
+function validateStatus(response) {
+  const d = response?.data;
+  if (response?.status !== 'Ok' || d?.cubase_running !== true || d.cubase_version !== '15.0.6' ||
+      d.broker_online !== true || d.driver_online !== true || d.connection_state !== 'ready' ||
+      d.broker_release_id !== EXPECTED_RELEASE || d.release_mismatch !== false ||
+      d.pipe_protocol_version !== 2 || d.driver_contract_version !== 2 || d.driver_build_id !== EXPECTED_DRIVER_BUILD ||
+      !Number.isSafeInteger(d.driver_epoch) || d.driver_epoch < 0 || d.midi_input_available !== true ||
+      d.midi_output_available !== true || d.loopmidi_process_running !== true ||
+      d.loopmidi_autostart_attempted !== false || d.cubase_restart_required !== false)
+    throw err('HOST_STATUS_UNSUPPORTED_OR_UNREADY');
+  return d.driver_epoch;
 }
 
 function validateList(response) {
@@ -93,7 +110,11 @@ function validateList(response) {
 // is not a project identity. Only read-only mocked use is tested on Linux; no real Windows/Cubase execution yet.
 export async function inspectWithReader(reader) {
   try {
+    // Same pipe connection: this client remains active between status and track reads.
+    // A successful status cannot authenticate the broker, lock the project, or undo handshake side effects.
+    const driverEpoch = validateStatus(await reader.request('status', {}));
     const first = validateList(await reader.request('track', { action: 'list' }));
+    if (first.selected.driver_epoch !== driverEpoch) throw err('DRIVER_EPOCH_CHANGED');
     const observations = [];
     for (const c of first.channels) {
       const reply = await reader.request('mixer', { action: 'get', parameter_tag: 4000, target_handle: c.handle });
