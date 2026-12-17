@@ -675,8 +675,14 @@ function executeCommand(args) {
     else if (args.requires_target === true) { throw codedError('TARGET_CONTEXT_UNSAFE', 'this command acts on the selection but no expected_selected identity was supplied'); }
     capability = commandCapability(args);
     if (capability.can_perform === false) { throw codedError('COMMAND_NOT_PERFORMABLE', 'command is not performable in the current Cubase context'); }
+    // EXPERIMENTAL: only AddTrack / From Track Presets holds its press until idle.
+    // The real command effect, idle scheduling and release remain unverified. Never retry automatically.
+    if (args.id === 'cmd-57653eb8e5b237714eea' && pendingReleases.indexOf(runtime.commandValues[index]) !== -1) {
+        throw codedError('COMMAND_PRESS_PENDING', 'the previous preset command press has not yet been released');
+    }
     runtime.revision += 1; dispatchRevision = runtime.revision;
-    pulse(runtime.commandValues[index]);
+    if (args.id === 'cmd-57653eb8e5b237714eea') { pressLatched(runtime.commandValues[index]); }
+    else { pulse(runtime.commandValues[index]); }
     return receipt('execute', true, {id: args.id, can_perform: capability.can_perform, guarded_target: guard, dispatch_revision: dispatchRevision});
 }
 
