@@ -399,6 +399,25 @@ scenario('TGT-01 target-addressed mixer read and write', {}, function (host) {
   refused(host, 'write without a target', 'mixer.set', { parameter: 'volume', value: 0.2 }, 'TARGET_REQUIRED');
 });
 
+// Offline mock only: 4000 was observed as a selected flag on one real MIDI selected_track root.
+// The fake values here do not establish its semantics or coverage in the mixer, or prove single selection.
+scenario('READ-01 compact selection candidates', { channelCount: 2 }, function (host) {
+  const first = host.slots[0].current;
+  const second = host.slots[1].current;
+  const firstFlag = param(4000, 'Выбрано'); firstFlag.value = 1; firstFlag.display = 'Вкл.';
+  const secondFlag = param(4000, 'Выбрано'); secondFlag.value = 0; secondFlag.display = 'Выкл.';
+  first.tree.params.push(firstFlag); second.tree.params.push(secondFlag);
+  const before = host.calls.surfaceWrites.length + host.calls.directWrites.length;
+  const firstRead = ok(host, 'first targeted mixer.get', 'mixer.get', { target: channelTarget(host, 0), parameter_tag: 4000 });
+  const secondRead = ok(host, 'second targeted mixer.get', 'mixer.get', { target: channelTarget(host, 1), parameter_tag: 4000 });
+  check('mock selected candidate returns just its tag and value', firstRead && firstRead.fresh === true &&
+    firstRead.parameter_tag === 4000 && firstRead.process_value === 1 && firstRead.parameter_title === 'Выбрано', firstRead);
+  check('mock other candidate has independent tag and zero value', secondRead && secondRead.fresh === true &&
+    secondRead.parameter_tag === 4000 && secondRead.process_value === 0 && secondRead.target.unique_id === second.uid, secondRead);
+  check('targeted reads do not send mock writes', before === host.calls.surfaceWrites.length + host.calls.directWrites.length);
+  // Sequential per-channel reads can observe different moments and cannot exclude selection outside the mixer.
+});
+
 scenario('TGT-03 reorder and replacement', {}, function (host) {
   const planned = channelTarget(host, 1);
   const b = host.slots[1].current;

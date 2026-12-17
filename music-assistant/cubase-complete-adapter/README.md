@@ -162,7 +162,10 @@ ID проекта; модельный пример: `node tests/cubase-project-e
 кандидат параметра выделения; в одном прочитанном `selected_track` MIDI-канале
 тег 4000 назывался «Выбрано» и равнялся 1. Множественное выделение, другие типы
 и полный охват не проверены; прототип ввод не разрешает. Тест:
-`node tests/cubase-mixer-selection-evidence.mjs`.
+`node tests/cubase-mixer-selection-evidence.mjs`. В исходниках изучен компактный
+read-only запрос одного mixer-параметра; его возможный fallback на mirror
+нельзя принимать за чтение тега. На Windows он ещё не проверен. Статика:
+`node tests/cubase-compact-selection-read-static.mjs`.
 
 `diagnostics/inspect-click-preflight.ps1` — read-only предварительный тест
 координат для одного ранее наблюдавшегося расположения диалога. Он сообщает DPI,

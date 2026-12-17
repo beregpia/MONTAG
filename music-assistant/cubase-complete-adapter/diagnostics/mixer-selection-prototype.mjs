@@ -3,6 +3,18 @@
 const fail = reason => ({ candidate: false, reason, verified: false, authorized: false });
 const SELECTED_TAG = 4000;
 
+// Caller supplies a compact mixer.get response and expected ID; neither is independently authenticated here.
+// A selected-track mirror can be returned instead of a targeted read, so it must not pass this check.
+export function inspectCompactSelectionCandidate(response, expectedUniqueId) {
+  const data = response?.data;
+  if (response?.status !== 'Ok' || !data || data.fresh !== true || data.parameter_tag !== SELECTED_TAG ||
+      data.parameter_title !== 'Выбрано' || typeof expectedUniqueId !== 'string' || !expectedUniqueId ||
+      data.target?.unique_id !== expectedUniqueId || ![0, 1].includes(data.process_value))
+    return fail('unusable_compact_read');
+  return { candidate: true, selected_value: data.process_value, reason: 'synthetic_compact_read_only',
+    verified: false, authorized: false };
+}
+
 export function inspectSelectionCandidate(snapshot, expectedUniqueId) {
   if (!snapshot || snapshot.root !== 'mixer' || !Array.isArray(snapshot.nodes) ||
       !Number.isSafeInteger(snapshot.base_object_id) || typeof expectedUniqueId !== 'string' || !expectedUniqueId ||

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { inspectSelectionCandidate as inspect } from '../music-assistant/cubase-complete-adapter/diagnostics/mixer-selection-prototype.mjs';
+import { inspectSelectionCandidate as inspect, inspectCompactSelectionCandidate as compact } from '../music-assistant/cubase-complete-adapter/diagnostics/mixer-selection-prototype.mjs';
 
 // Synthetic DirectAccess-shaped data only. Tag meaning and completeness are NOT validated on Cubase.
 const channel = (id, uid, selected) => ({ object_id: id, unique_id: uid, depth: 1, parent_id: 10,
@@ -29,4 +29,18 @@ scenario(x => { x.truncation.node_limit_children = 1; }, 'invalid_or_incomplete_
 scenario(x => { x.nodes[2].parent_id = 999; }, 'invalid_structure');
 assert.equal(check(fixture, 'other').reason, 'selection_not_single_expected_candidate');
 assert.equal(inspect(null, 'template').authorized, false);
+
+// The broker may return a selected-track mirror instead of a targeted parameter read.
+// Fake compact responses: no live mixer.get of tag 4000 has been made on Windows.
+const compactResponse = { status: 'Ok', data: { fresh: true, parameter_tag: 4000,
+  parameter_title: 'Выбрано', process_value: 1, target: { unique_id: 'template' } } };
+function checkCompact(input, expected = 'template') { const r = compact(input, expected); assert.equal(r.verified, false); assert.equal(r.authorized, false); return r; }
+assert.equal(checkCompact(compactResponse).selected_value, 1);
+assert.equal(checkCompact({ ...compactResponse, data: { ...compactResponse.data, process_value: 0 } }).selected_value, 0);
+assert.equal(checkCompact({ status: 'Ok', data: { fresh: false, state: {} } }).reason, 'unusable_compact_read');
+assert.equal(checkCompact({ ...compactResponse, data: { ...compactResponse.data, parameter_tag: 1024 } }).reason, 'unusable_compact_read');
+assert.equal(checkCompact({ ...compactResponse, data: { ...compactResponse.data, parameter_title: 'Other' } }).reason, 'unusable_compact_read');
+assert.equal(checkCompact(compactResponse, 'other').reason, 'unusable_compact_read');
+assert.equal(checkCompact({ ...compactResponse, data: { ...compactResponse.data, process_value: 0.5 } }).reason, 'unusable_compact_read');
+assert.equal(checkCompact({ status: 'Error' }).reason, 'unusable_compact_read');
 console.log('PASS: synthetic data only; no Cubase, driver, MCP, Win32, or action verification.');
