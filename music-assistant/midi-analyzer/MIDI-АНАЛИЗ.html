@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>MONTAG — локальный анализ MIDI</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="analyzer.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="mark">M</div>
+      <div><p class="eyebrow">MONTAG / МУЗЫКАЛЬНЫЙ ПОМОЩНИК</p><h1>Локальный анализ MIDI</h1></div>
+    </header>
+    <section class="intro">
+      <div class="tag">● &nbsp;ТОЛЬКО НА ЭТОМ КОМПЬЮТЕРЕ</div>
+      <p>Выберите MIDI-файл, экспортированный из <strong>копии</strong> проекта Cubase. Программа покажет ноты, ритм, темп и другую доступную информацию.</p>
+      <p class="hint">Файл не изменяется и не отправляется в интернет. Программа не открывает проект Cubase и не считывает звук.</p>
+      <label class="choose" for="midi-file">Выбрать MIDI-файл <span>↗</span></label>
+      <input id="midi-file" type="file" accept=".mid,.midi,audio/midi,audio/x-midi">
+      <span class="format">.mid / .midi · до 16 МБ</span>
+    </section>
+    <section class="results">
+      <div class="result-heading"><div><p class="eyebrow">РЕЗУЛЬТАТ</p><h2>Отчёт о MIDI</h2></div><button id="clear" type="button">Очистить</button></div>
+      <p id="status" role="status" aria-live="polite">Пока файл не выбран.</p>
+      <label for="report">Отчёт можно выделить и скопировать вручную.</label>
+      <textarea id="report" readonly spellcheck="false" placeholder="Здесь появятся результаты анализа."></textarea>
+      <p class="privacy">Отчёт может содержать названия дорожек и ноты. Если отправить его облачной модели или другому человеку, эти сведения покинут компьютер.</p>
+    </section>
+    <footer>Без установки дополнительных программ · MIDI форматов 0 и 1 с PPQ</footer>
+  </main>
+</body>
+</html>

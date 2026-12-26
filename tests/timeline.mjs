@@ -383,8 +383,9 @@ const SRC_EVENTS = [
   { time: 3, duration: 0.2, peak: 0.8, strength: 0.7 },
   { time: 5, duration: 0.2, peak: 0.7, strength: 0.6 },
 ];
+const SRC = 'steps 02.L.wav';
 const putSrc = () => state.setSourceTrack({
-  name: 'steps 02.L.wav', category: 'steps', pass: '02', duration: 20, events: SRC_EVENTS,
+  name: SRC, category: 'steps', pass: '02', duration: 20, events: SRC_EVENTS,
 });
 
 test('исходники: дорожка в состоянии несёт длительность и шаги', () => {
@@ -409,33 +410,163 @@ test('исходники: блок рисуется с волформой и о�
   setSrc(true);
 
   assert.ok(document.querySelector('.foley-src-head'), 'заголовок блока есть');
-  assert.match(document.querySelector('.foley-src-head').textContent, /своя шкала/,
-    'шкала исходников честно названа своей, а не таймлайна');
+  assert.match(document.querySelector('.foley-src-head').textContent, /на шкале видео/,
+    'заголовок честно говорит, что дорожки стоят на шкале видео');
 
   const rows = document.querySelectorAll('#foley-track .foley-row.src');
   assert.equal(rows.length, 1, 'строка исходника отрисовалась');
-  assert.equal(rows[0].querySelector('.foley-row-label').textContent, 'steps 02.L',
+  assert.equal(rows[0].querySelector('.tl-gutter-name').textContent, 'steps 02.L',
     'подпись — имя дорожки без расширения');
+  // Ради чего всё: полоса исходника стоит в одной столбик с видео, линейкой и
+  // размещением. Раньше здесь был якорь нулевой ширины с подписью поверх
+  // полосы — и полоса уезжала на 152 px левее видео.
+  assert.ok(rows[0].querySelector('.tl-gutter.tl-gutter-foley'),
+    'колонка заголовка такая же, как у дорожек');
+  assert.ok(!rows[0].querySelector('.foley-row-anchor'),
+    'якоря нулевой ширины больше нет — он и сдвигал полосу');
+  // Сравнивать getBoundingClientRect в jsdom бессмысленно: все прямоугольники
+  // там нулевые, и проверка проходила бы вхолостую. Выравнивание держится на
+  // том, что ПЕРВЫЙ элемент строки — одна и та же колонка заголовка, а полоса
+  // идёт после неё. Поэтому сравниваем состав детей, а не геометрию.
+  const kids = (row) => Array.from(row.children).map((c) => c.className);
+  assert.equal(kids(rows[0]).filter((c) => c.includes('tl-gutter')).length, 1,
+    'колонка заголовка в строке РОВНО ОДНА: две уводят полосу на её ширину, '
+    + 'и выравнивание пропадает — этот баг уже был однажды');
+  assert.ok(kids(rows[0])[0].includes('tl-gutter'),
+    'первый элемент строки исходника — колонка заголовка, а не сама полоса');
+  assert.ok(kids(rows[0]).at(-1).includes('foley-lane'),
+    'последний элемент — полоса: между колонкой и полосой ничего нет');
+  const clipRow = document.querySelector('#foley-track .foley-row:not(.src)');
+  assert.ok(kids(clipRow)[0].includes('tl-gutter'),
+    'у строки размещения та же колонка — значит полосы начинаются вместе');
   assert.ok(document.querySelector('#foley-track .foley-src-wave svg path'),
     'волформа исходной дорожки нарисована');
   assert.equal(document.querySelectorAll('#foley-track .foley-src-tick').length, 3,
     'отметка на каждый найденный шаг');
 });
 
-test('исходники: шкала исходников не равна таймлайну', () => {
+test('исходники: дорожка стоит на шкале видео, а не на своей', () => {
   srcScene();
   putSrc();
+  // Строка размещения должна быть в блоке — иначе не с чем сравнивать масштаб,
+  // и проверка держалась бы на состоянии, оставленном чужими тестами.
+  state.setPlacements([
+    { id: 'z1', time: 0.0, duration: 0.33, file: 'steps 02.L.wav', cutFrom: 0, cutTo: 0.33, category: 'steps' },
+  ]);
   setSrc(true);
   const row = document.querySelector('#foley-track .foley-row.src');
   const clipRow = document.querySelector('#foley-track .foley-row:not(.src)');
-  // у исходной дорожки своя ширина (20 с записи), у размещения — своя
+  assert.ok(clipRow, 'строка размещения в блоке есть — с ней и сравниваем');
+  // Полоса — во всю ширину таймлайна, как у клипа: иначе шкалы снова разъедутся
+  // и playhead не дойдёт до конца дорожки. Раньше здесь была ширина записи
+  // (20 с), и полоса заканчивалась на трети таймлайна.
   const srcW = parseFloat(row.querySelector('.foley-lane').style.width);
-  const total = timeline.timelineWidth ? timeline.timelineWidth() : 0;
+  const clipW = parseFloat(clipRow.querySelector('.foley-lane').style.width);
   assert.ok(srcW > 0, 'полоса исходника имеет ширину');
-  assert.ok(srcW < total || total === 0,
-    'запись короче монтажа: 20 с исходника против 60 с таймлайна');
-  assert.ok(!document.querySelector('#foley-track .src-playhead'),
-    'playhead по исходникам не идёт — шкалы не совпадают, и это не баг');
+  assert.equal(srcW, clipW,
+    'полоса исходника занимает тот же масштаб, что видео и размещение');
+  // Отметки переводятся на шкалу монтажа через sourceTimeAt. Проверяем отношением:
+  // pps внутри модуля неизвестен, а отношение координат от него не зависит.
+  const track = state.state.foleyTracks[0];
+  const lefts = Array.from(row.querySelectorAll('.foley-src-tick'))
+    .map((t) => parseFloat(t.style.left));
+  const ats = track.events.map((e) => state.sourceTimeAt(track, e.time));
+  assert.equal(lefts.length, ats.length, 'отметка на каждый найденный шаг');
+  for (let i = 0; i < lefts.length; i++) {
+    assert.equal(lefts[i], ats[i] * (lefts[0] / ats[0]),
+      `отметка ${i} лежит на шкале видео, а не на шкале записи`);
+  }
+});
+
+test('исходники: сдвиг правится кадровыми кнопками', () => {
+  srcScene();
+  putSrc();
+  setSrc(true);
+  const track = state.state.foleyTracks[0];
+  const fps = state.state.settings.fps;
+  const q = () => document.querySelectorAll('#foley-track .foley-row.src .src-nudge');
+  assert.equal(q().length, 4,
+    'четыре кнопки: на кадр раньше, на кадр позже, подгонка по клипу, сброс');
+  assert.equal(track.reg.d, 0, 'без правки сдвига нет');
+
+  // после клика дорожка перерисовывается, поэтому кнопки переспрашиваем
+  q()[1].click();
+  assert.ok(Math.abs(track.reg.d - 1 / fps) < 1e-9,
+    'кнопка сдвигает ровно на кадр, а не на круглую секунду');
+  q()[0].click();
+  assert.ok(Math.abs(track.reg.d) < 1e-9, 'кнопки симметричны');
+
+  q()[1].click(); q()[1].click();
+  assert.ok(Math.abs(track.reg.d - 2 / fps) < 1e-9, 'сдвиг накопился');
+  q()[3].click();
+  assert.equal(track.reg.d, 0, 'сброс возвращает дорожку к началу видео');
+});
+
+test('исходники: дорожка подгоняется по размеру клипа', () => {
+  srcScene();
+  putSrc();
+  // Дорожка 20 с, клип 60 с — без подгонки отметки разъедутся с картинкой
+  const track = state.state.foleyTracks[0];
+  assert.equal(track.duration, 20, 'в сцене дорожка длиной 20 с');
+  assert.equal(track.reg.k, 1, 'без подгонки запись идёт как записана');
+  setSrc(true);
+  const q = () => document.querySelectorAll('#foley-track .foley-row.src .src-nudge');
+  q()[2].click();   // ⤢
+  assert.ok(Math.abs(track.reg.k - 3) < 1e-9,
+    'подгонка растягивает запись на длину клипа: 60 / 20 = 3');
+  // Отметка на 3 с записи после подгонки должна лежать на 9 с таймлайна
+  const row = document.querySelector('#foley-track .foley-row.src');
+  const lefts = Array.from(row.querySelectorAll('.foley-src-tick'))
+    .map((t) => parseFloat(t.style.left));
+  const ats = track.events.map((e) => state.sourceTimeAt(track, e.time));
+  for (let i = 0; i < lefts.length; i++) {
+    assert.equal(lefts[i], ats[i] * (lefts[0] / ats[0]),
+      `отметка ${i} лежит там, куда её перевела подгонка`);
+  }
+  assert.equal(ats[1], 9, 'третья секунда записи после подгонки — девятая таймлайна');
+  // Проигрывание выреза идёт по времени записи, поэтому звук не «пищит»
+  assert.equal(track.events[1].time, 3, 'время в записи не тронуто');
+});
+
+test('sourceTimeAt: запись переводится на шкалу монтажа', () => {
+  const t = (reg) => ({ name: 'x', duration: 20, events: [], reg });
+  assert.equal(state.sourceTimeAt(t({ k: 1, d: 0 }), 5), 5, 'без правки время то же');
+  assert.equal(state.sourceTimeAt(t({ k: 1, d: 0.5 }), 5), 5.5, 'сдвиг прибавляется');
+  assert.equal(state.sourceTimeAt(t({ k: 1.01, d: 0 }), 100), 101, 'растяжение умножает');
+  assert.equal(state.sourceTimeAt(t({ k: 0.99, d: 0.2 }), 10), 10.1,
+    'сдвиг и растяжение вместе');
+  // дорожка без регистрации — как записано: setSourceTrack подставляет дефолт,
+  // но дорожка могла прийти из сохранённого проекта без него
+  assert.equal(state.sourceTimeAt({ duration: 20, events: [] }, 3), 3,
+    'без reg время не меняется');
+});
+
+test('fitSourceTrackToClip: запись встаёт по размеру клипа', () => {
+  const reg = (name) => state.state.foleyTracks.find((x) => x.name === name);
+  srcScene();
+  putSrc();                       // дорожка длиной 20 с, события [1,3,5,7]
+  assert.equal(reg(SRC).duration, 20, 'в сцене дорожка 20 с');
+  assert.equal(reg(SRC).reg.k, 1, 'до подгонки запись идёт как записана');
+
+  state.fitSourceTrackToClip(SRC, 60);
+  assert.ok(Math.abs(reg(SRC).reg.k - 3) < 1e-9, '60 / 20 = 3');
+  assert.equal(reg(SRC).events[1].time, 3,
+    'подгонка не трогает время в записи — звук не «пищит»');
+  assert.equal(state.sourceTimeAt(reg(SRC), 3), 9,
+    'третья секунда записи после подгонки — девятая таймлайна');
+  assert.equal(reg(SRC).reg.d, 0, 'сдвиг подгонка не меняет');
+
+  // повторная подгонка считается от текущего размера записи, а не кумулятивно
+  state.fitSourceTrackToClip(SRC, 10);
+  assert.ok(Math.abs(reg(SRC).reg.k - 0.5) < 1e-9, '10 / 20 = 0.5');
+
+  // нет клипа или нет дорожки — ничего не ломается
+  state.fitSourceTrackToClip(SRC, 0);
+  assert.ok(Math.abs(reg(SRC).reg.k - 0.5) < 1e-9, 'нулевой клип не подгоняет');
+  state.fitSourceTrackToClip(SRC + 'нет', 5);
+  assert.equal(state.state.foleyTracks.length, 1, 'несуществующая дорожка игнорируется');
+  putSrc();
+  state.fitSourceTrackToClip(SRC, 60);
 });
 
 test('исходники: отметка шага прослушивает тейк', () => {
@@ -703,6 +834,22 @@ test('панель инструментов таймлайна не обреза
   const css = await readFile(new URL('../css/style.css', import.meta.url), 'utf8');
   assert.match(css, /\.timeline-toolbar\s*\{[^}]*flex-wrap:\s*wrap/,
     'панель инструментов должна переноситься, иначе кнопки уезжают за край');
+});
+
+/* ---------- целостность CSS ---------- */
+test('CSS цел: незакрытый комментарий съел бы все правила после себя', async () => {
+  const css = await readFile(new URL('../css/style.css', import.meta.url), 'utf8');
+  // Правка выравнивания исходников однажды оставила комментарий незакрытым, и
+  // всё, что ниже, ушло в комментарий: правила .foley-src-head и .orig-step
+  // перестали существовать. Тесты этого не заметили, потому что CSS они не
+  // читают, а сборка на CSS не смотрит вовсе. Баланс проверяется напрямую.
+  const open = (css.match(/\/\*/g) || []).length;
+  const close = (css.match(/\*\//g) || []).length;
+  assert.equal(open, close, `комментариев открыто ${open}, закрыто ${close}`);
+  // Ради чего выравнивание: колонка заголовка одна и та же у всех строк
+  // таймлайна, и от её ширины зависит, где начинается полоса.
+  assert.match(css, /\.tl-gutter\s*\{[^}]*flex:\s*0 0 152px/,
+    'колонка заголовка — 152 px, и это общий столбик для видео и исходников');
 });
 
 /* ---------- понятно, где фоли звучит ---------- */

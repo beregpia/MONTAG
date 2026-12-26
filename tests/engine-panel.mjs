@@ -263,4 +263,43 @@ check('остатки встают по времени записи, а не т�
 check('остатки помечены как требующие проверки',
   loL.placements.filter((p) => p.review).length === 2);
 
+/* ---------- новая дорожка встаёт по размеру клипа ----------
+ * Пользователь: «звуковые файлы в таймлайн должны вставать по размеру клипа». */
+state.state.clips.length = 0;
+state.state.clips.push({ in: 0, out: 60, start: 0, duration: 60, src: 'clip.mp4' });
+state.state.time = 30;
+st.setSourceTrack({ name: 'fit.wav', category: 'steps', pass: '02',
+  duration: 20, events: [{ time: 5, strength: 0.9 }] });
+check('подгонка растягивает запись на длину клипа',
+  Math.abs(panel.autoFitToClip('fit.wav') - 60) < 1e-9, '60 с клип');
+check('длина записи 20 с подгоняна в три раза',
+  Math.abs(st.state.foleyTracks[0].reg.k - 3) < 1e-9, 'к = 60 / 20');
+check('время в записи не тронуто — звук не «пищит»',
+  st.state.foleyTracks[0].events[0].time === 5);
+
+/* без видео подгонять нечем: остаётся кнопка «⥂» в заголовке дорожки */
+st.state.foleyTracks[0].reg = { k: 1, d: 0 };
+st.state.clips.length = 0;
+check('без клипа ничего не ломается', panel.autoFitToClip('fit.wav') === 0);
+check('дорожка остаётся как записана', st.state.foleyTracks[0].reg.k === 1);
+
+/* ---------- фильтр «похоже на шаг» в панели ---------- */
+check('кнопка фильтра на месте', !!document.getElementById('engine-stepfilter'));
+check('порог строгости на месте', !!document.getElementById('engine-stepthr'));
+check('строка сводки после разбора на месте', !!document.getElementById('engine-steps'));
+const sf = document.getElementById('engine-stepfilter');
+const sfLabel = sf.textContent;
+sf.click();
+check('кнопка переключается и показывает состояние',
+  sf.textContent !== sfLabel && /Любое/.test(sf.textContent), sf.textContent);
+sf.click();
+check('обратно включается', /Только шаги/.test(sf.textContent), sf.textContent);
+const thr = document.getElementById('engine-stepthr');
+thr.value = '0.8';
+thr.dispatchEvent(new window.Event('input', { bubbles: true }));
+check('порог принимает значение', thr.value === '0.8');
+thr.value = '99';
+thr.dispatchEvent(new window.Event('input', { bubbles: true }));
+check('порог не уходит за границу 0.9', Number(thr.value) <= 0.9, thr.value);
+
 process.exitCode = done('Панель «Движок»') ? 0 : 1;
