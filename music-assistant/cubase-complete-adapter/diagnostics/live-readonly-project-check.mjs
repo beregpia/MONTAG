@@ -78,22 +78,48 @@ function unpack(result) {
   return response.data;
 }
 
+const driverCodes = new Set(['DRIVER_OFFLINE', 'DRIVER_TIMEOUT', 'STALE_SESSION', 'BACKPRESSURE',
+  'PROTOCOL_ERROR', 'OPERATION_FAILED', 'STATE_UNKNOWN']);
+const describeState = value => value === true ? 'true' : value === false ? 'false' :
+  value === null ? 'null' : value === undefined ? 'missing' : 'unexpected_type';
+
+// A failure report reveals no raw title, epoch, driver message, channel data or handles.
+function projectMismatchDetails(d, stage) {
+  const driver = d?.driver;
+  const isDriverObject = driver && typeof driver === 'object' && !Array.isArray(driver);
+  const hasDriverError = !!isDriverObject && Object.hasOwn(driver, 'error');
+  return { stage, title_matches_expected: d?.project_title === EXPECTED_TITLE,
+    epoch_present_and_valid: !!d?.project_epoch && validText(d.project_epoch),
+    driver_response: !isDriverObject ? 'missing_or_invalid' : hasDriverError ? 'error' : 'present',
+    driver_error_code: hasDriverError ? (driverCodes.has(driver.error) ? driver.error : 'OTHER_OR_MISSING_CODE') : null,
+    playing: describeState(driver?.state?.playing), recording: describeState(driver?.state?.recording) };
+}
+
+export function stopReport(error) {
+  const code = typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{2,60}$/.test(error.code) ? error.code : 'UNEXPECTED_ERROR';
+  const result = { status: 'stopped', reason: code, retry_automatically: false };
+  if (code === 'PROJECT_OR_TRANSPORT_MISMATCH' && error.details) result.details = error.details;
+  return result;
+}
+
 // The injected call adapter is used by mock tests too; it receives no writes or dynamic tool names.
 export async function observeProjectAndChannels(call) {
   if (typeof call !== 'function') throw fail('READ_ADAPTER_REQUIRED');
-  const readProject = async () => {
+  const readProject = async stage => {
     const d = unpack(await call('project_read'));
     if (d.project_title !== EXPECTED_TITLE || !validText(d.project_epoch) || !d.project_epoch ||
-        d.driver?.state?.playing !== false || d.driver?.state?.recording !== false) throw fail('PROJECT_OR_TRANSPORT_MISMATCH');
+        d.driver?.state?.playing !== false || d.driver?.state?.recording !== false) {
+      throw Object.assign(fail('PROJECT_OR_TRANSPORT_MISMATCH'), { details: projectMismatchDetails(d, stage) });
+    }
     return d;
   };
-  const before = await readProject();
+  const before = await readProject('before_channels');
   const channels = unpack(await call('mixer_channels_read'));
   if (channels.scope !== 'vst_mixer' || !Array.isArray(channels.channels) || channels.channels.length > 256 ||
       typeof channels.truncated !== 'boolean' || typeof channels.bank_truncated !== 'boolean' ||
       !Number.isSafeInteger(channels.available_channel_count) || channels.available_channel_count < 0 ||
       channels.channels.some(c => !validText(c?.title))) throw fail('CHANNEL_READ_INVALID');
-  const after = await readProject();
+  const after = await readProject('after_channels');
   if (before.project_epoch !== after.project_epoch || before.project_title !== after.project_title) throw fail('PROJECT_CONTEXT_CHANGED');
   return { status: 'observed', project_title: before.project_title, project_epoch: before.project_epoch,
     transport: { playing: false, recording: false }, mixer_scope: channels.scope,
@@ -158,8 +184,7 @@ async function main() {
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
   main().catch(error => {
-    const code = typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{2,60}$/.test(error.code) ? error.code : 'UNEXPECTED_ERROR';
-    console.error(JSON.stringify({ status: 'stopped', reason: code, retry_automatically: false }));
+    console.error(JSON.stringify(stopReport(error)));
     process.exitCode = 1;
   });
 }

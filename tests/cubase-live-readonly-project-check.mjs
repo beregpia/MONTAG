@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { launchGate, observeProjectAndChannels, validateRelease } from '../music-assistant/cubase-complete-adapter/diagnostics/live-readonly-project-check.mjs';
+import { launchGate, observeProjectAndChannels, stopReport, validateRelease } from '../music-assistant/cubase-complete-adapter/diagnostics/live-readonly-project-check.mjs';
 const hash = x => createHash('sha256').update(x).digest('hex');
 const temp = mkdtempSync(path.join(os.tmpdir(), 'montag-release-fixture-'));
 try {
@@ -37,6 +37,35 @@ let count = 0;
 await assert.rejects(() => observeProjectAndChannels(async name => name === 'project_read' ? pack(project(++count === 1 ? 'a' : 'b')) : pack(channels)), /PROJECT_CONTEXT_CHANGED/);
 await assert.rejects(() => observeProjectAndChannels(async () => pack({ ...project('a'), project_title: 'different' })), /PROJECT_OR_TRANSPORT_MISMATCH/);
 await assert.rejects(() => observeProjectAndChannels(async () => pack({ ...project('a'), driver: { state: { playing: false, recording: true } } })), /PROJECT_OR_TRANSPORT_MISMATCH/);
+calls = [];
+try {
+  await observeProjectAndChannels(async name => { calls.push(name); return pack({ ...project('private-epoch'), project_title: 'private-title', driver: { error: 'DRIVER_OFFLINE' } }); });
+  assert.fail('expected initial mismatch');
+} catch (error) {
+  assert.deepEqual(calls, ['project_read']);
+  assert.deepEqual(stopReport(error), { status: 'stopped', reason: 'PROJECT_OR_TRANSPORT_MISMATCH', retry_automatically: false,
+    details: { stage: 'before_channels', title_matches_expected: false, epoch_present_and_valid: true,
+      driver_response: 'error', driver_error_code: 'DRIVER_OFFLINE', playing: 'missing', recording: 'missing' } });
+  assert(!JSON.stringify(stopReport(error)).includes('private'));
+}
+calls = []; count = 0;
+try {
+  await observeProjectAndChannels(async name => {
+    calls.push(name);
+    return pack(name === 'mixer_channels_read' ? channels : ++count === 1 ? project('a') : { ...project('a'), driver: { state: { playing: null, recording: false }, error: 'secret error detail' } });
+  });
+  assert.fail('expected final mismatch');
+} catch (error) {
+  assert.deepEqual(calls, ['project_read', 'mixer_channels_read', 'project_read']);
+  const report = stopReport(error);
+  assert.equal(report.details.stage, 'after_channels');
+  assert.equal(report.details.playing, 'null');
+  assert.equal(report.details.recording, 'false');
+  assert.equal(report.details.driver_error_code, 'OTHER_OR_MISSING_CODE');
+  assert(!JSON.stringify(report).includes('secret'));
+  assert(!JSON.stringify(report).includes('MUST_NOT_BE_EXPOSED'));
+}
+assert.deepEqual(stopReport(new Error('private')), { status: 'stopped', reason: 'UNEXPECTED_ERROR', retry_automatically: false });
 await assert.rejects(() => observeProjectAndChannels(async () => ({ isError: true, content: [] })), /MCP_RESULT_INVALID/);
 const fakeConnection = launchGate('IGNORED_BY_FAKE', (exe, args, options) =>
   spawn(exe, [args[0], '--', process.execPath, 'tests/fixtures/cubase-readonly-mcp-fake.mjs', 'live-fixture'], options));
