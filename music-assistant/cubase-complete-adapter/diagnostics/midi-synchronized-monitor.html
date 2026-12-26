@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="montag-session" content="__MONTAG_SESSION_TOKEN__"><title>Синхронная диагностика MIDI</title></head>
+<body>
+<h1>Синхронная диагностика MIDI</h1>
+<p>Наблюдатель открывает вход CubaseMCP To Cubase и считает сообщения, не сохраняя их содержимое. Доступ браузера к SysEx шире одного порта и может сохраниться.</p>
+<p>Открытие порта может мешать другим MIDI-клиентам. Результат не доказывает отправителя или получение Cubase.</p>
+<button id="start" type="button">Открыть наблюдатель</button>
+<button id="query" type="button" disabled>Выполнить один согласованный запрос</button>
+<button id="stop" type="button" disabled>Остановить наблюдатель</button>
+<p id="notice">Ожидание. Никакой MIDI-порт или запрос не запускается автоматически.</p>
+<pre id="result" aria-live="polite"></pre>
+<script type="module" src="/midi-synchronized-monitor-ui.mjs"></script>
+</body></html>
