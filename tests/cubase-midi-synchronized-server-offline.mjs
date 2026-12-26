@@ -24,7 +24,9 @@ try {
  const first=request(port,'POST','/query',{origin,'x-montag-token':token});
  while(!resolveQuery)await new Promise(resolve=>setImmediate(resolve));
  const concurrent=await request(port,'POST','/query',{origin,'x-montag-token':token});assert.equal(concurrent.status,409);assert.equal(calls,1);
+ assert.equal(existsSync(join(stage,'synchronized-result-complete.marker')),false);
  resolveQuery({status:'observed',driver_online:false});const response=await first;assert.equal(response.status,200);assert.equal(JSON.parse(response.text).status,'observed');
+ assert.equal(existsSync(join(stage,'synchronized-result-complete.marker')),true);
  assert.equal(JSON.parse(readFileSync(join(stage,'synchronized-status-result.json'),'utf8')).driver_online,false);
  await close(server);server2=makeSynchronizedServer({stage,token,invokeStatus:async()=>{calls++;return {status:'observed'};}});const port2=await listen(server2);
  const again=await request(port2,'POST','/query',{origin:`http://127.0.0.1:${port2}`,'x-montag-token':token});assert.equal(again.status,409);assert.equal(calls,1);

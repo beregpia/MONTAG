@@ -2,7 +2,7 @@
 // Starting the server alone does not open MIDI, start MCP/broker, or send a request.
 import http from 'node:http';
 import { randomBytes } from 'node:crypto';
-import { readFileSync, lstatSync, openSync, writeFileSync, closeSync } from 'node:fs';
+import { readFileSync, lstatSync, openSync, writeFileSync, closeSync, fsyncSync, existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { RELEASE_ROOT, diagnoseMcpBroker } from './live-mcp-broker-diagnostics.mjs';
@@ -25,6 +25,7 @@ export function makeSynchronizedServer({ stage, invokeStatus, token = randomByte
   if (!/^[a-f0-9]{32}$/.test(token) || typeof invokeStatus !== 'function' || !Number.isInteger(statusTimeoutMs) || statusTimeoutMs < 10 || statusTimeoutMs > 40000) throw Error('INVALID_CONFIGURATION');
   const marker = join(stage, 'synchronized-query-once.marker');
   const resultFile = join(stage, 'synchronized-status-result.json');
+  const completedFile = join(stage, 'synchronized-result-complete.marker');
   const template = readFileSync(join(HERE, 'midi-synchronized-monitor.html'), 'utf8');
   if (template.split('__MONTAG_SESSION_TOKEN__').length !== 2) throw Error('INVALID_TEMPLATE');
   const page = Buffer.from(template.replace('__MONTAG_SESSION_TOKEN__', token));
@@ -47,6 +48,7 @@ export function makeSynchronizedServer({ stage, invokeStatus, token = randomByte
     claimed = true; // Reserve synchronously, including refusals; never retry within this server.
     let fd = null;
     try {
+      if (existsSync(completedFile)) throw Error('PREEXISTING_COMPLETION');
       writeFileSync(marker, 'query reserved; do not retry\n', {flag:'wx', mode:0o600});
       fd = openSync(resultFile, 'wx', 0o600);
     } catch {
@@ -77,9 +79,13 @@ export function makeSynchronizedServer({ stage, invokeStatus, token = randomByte
     } finally {
       clearTimeout(timer); res.removeListener('close', onClose);
     }
-    try { writeFileSync(fd, JSON.stringify(result, null, 2) + '\n'); }
-    catch { result = {status:'stopped', reason:'RESULT_PERSISTENCE_FAILED_OUTCOME_UNKNOWN', retry_automatically:false}; }
-    finally { closeSync(fd); }
+    try {
+      writeFileSync(fd, JSON.stringify(result, null, 2) + '\n');
+      fsyncSync(fd); closeSync(fd); fd = null;
+      writeFileSync(completedFile, 'result persisted\n', {flag:'wx', mode:0o600});
+    } catch {
+      result = {status:'stopped', reason:'RESULT_PERSISTENCE_FAILED_OUTCOME_UNKNOWN', retry_automatically:false};
+    } finally { if (fd !== null) closeSync(fd); }
     if (!res.destroyed) return json(200, result);
   });
 }

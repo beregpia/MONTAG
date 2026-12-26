@@ -12,7 +12,9 @@ The previous manual paired experiment returned a status result but the monitor s
 
 The server cancels after 40 seconds or browser disconnect, records an unknown outcome on failure, and its real adapter checks the deadline before launching the gate and before the tool call. If the request was already forwarded, cancellation cannot undo it or guarantee that the broker stops; no retry is authorized. Browser fetch times out after 45 seconds. Synchronous filesystem delays, browser throttling, process crashes and cancellation races can still affect behavior. Output goes into the staging directory and contains only the existing diagnostics summary, not raw MIDI data; errors may leave a missing or incomplete file.
 
-The synchronized server does **not** install, replace, reload or restore the Cubase driver. A comparison with temporary driver markers would require a separately reviewed and explicitly authorized installation/reload/rollback procedure. The existing passive monitor risks and limitations in `midi-passive-monitor-notes.md` continue to apply, including broader browser SysEx permission and possible contention with other MIDI clients. A ready status at both boundaries does not prove continuous observation, no message loss, delivery to Cubase, or sender identity. A hello-like header does not validate CRC or payload. Never interpret a zero delta as conclusive.
+The synchronized server does **not** install, replace, reload or restore the Cubase driver. `run-synchronized-midi-check.ps1` is a separate optional Windows orchestrator that checks pinned hashes, runs mock tests, creates a backup using `File.Replace`, and attempts hash-guarded restoration in `finally`. It is currently locked with an unconditional draft-only stop: do not use it for live diagnostics. If developed further it requires an explicit flag and manual reloads, and does not retry a query. Its design waits for a completion marker written only after the status result is flushed and closed; a missing marker is an unknown outcome. **The orchestrator itself has only static guard/delimiter checks and has not been executed or parsed by PowerShell here.** Earlier hand-written replacement/restore commands succeeded on the user's Windows machine, but do not establish that this new script is correct. Abrupt PowerShell termination can bypass `finally`; file replacement can fail or race another writer. Unexpected hashes stop recovery rather than overwrite changes. Always retain the original backup and report unconfirmed recovery.
+
+The existing passive monitor risks and limitations in `midi-passive-monitor-notes.md` continue to apply, including broader browser SysEx permission and possible contention with other MIDI clients. A ready status at both boundaries does not prove continuous observation, no message loss, delivery to Cubase, or sender identity. A hello-like header does not validate CRC or payload. Never interpret a zero delta as conclusive.
 
 ## Offline checks
 
@@ -21,6 +23,7 @@ node tests/cubase-midi-observation-sync-offline.mjs
 node tests/cubase-midi-synchronized-ui-offline.mjs
 node tests/cubase-midi-synchronized-server-offline.mjs
 node tests/cubase-midi-synchronized-integration-offline.mjs
+node tests/cubase-midi-synchronized-powershell-static.mjs
 node tests/cubase-midi-passive-monitor-offline.mjs
 node tests/cubase-midi-passive-real-encoder-offline.mjs
 node tests/cubase-midi-passive-ui-offline.mjs
