@@ -12,7 +12,15 @@ input.on('line', line => {
   }
   let result;
   if (message.method === 'initialize') result = { protocolVersion: '2025-03-26', capabilities: {}, serverInfo: { name: 'fake', version: '1' } };
-  else if (mode === 'live-fixture') {
+  else if (mode === 'diagnostics-fixture') {
+    if (message.params?.name !== 'cubase_diagnostics' || JSON.stringify(message.params.arguments) !== JSON.stringify({ action: 'status' })) process.exit(9);
+    result = { content: [{ type: 'text', text: JSON.stringify({ id: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', status: 'Ok', data: {
+      status: { status: 'Ok', data: { cubase_running: true, window_title: 'Cubase Pro Проект - MCP-DRUM-TEST', midi_input_available: true,
+        midi_output_available: true, driver_online: false, connection_state: 'driver_handshake_timeout', loopmidi_process_running: true,
+        loopmidi_autostart_attempted: false, loopmidi_autostart_result: 'ready_existing', cubase_restart_required: false } },
+      broker_release_id: 'montag-pulse-290f2c9-3c7c126c', midi_last_error: 'midiInOpen failed with MMRESULT 4.', paths: { secret: 'PRIVATE_FIXTURE' }
+    } }) }] };
+  } else if (mode === 'live-fixture') {
     let data;
     if (message.params?.name === 'cubase_project' && message.params.arguments?.action === 'get')
       data = { project_title: 'Cubase Pro Проект - MCP-DRUM-TEST', project_epoch: 'fixture-epoch', driver: { state: { playing: false, recording: false } } };

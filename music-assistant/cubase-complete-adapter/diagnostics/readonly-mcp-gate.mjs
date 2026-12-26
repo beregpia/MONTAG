@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const routes = Object.freeze({
+  broker_diagnostics_read: Object.freeze({ name: 'cubase_diagnostics', arguments: Object.freeze({ action: 'status' }), description: 'Read broker diagnostics; connection may start a broker or perform MIDI handshakes.' }),
   project_read: Object.freeze({ name: 'cubase_project', arguments: Object.freeze({ action: 'get' }), description: 'Read the open project title and host state; title is not a unique project identity.' }),
   mixer_channels_read: Object.freeze({ name: 'cubase_track', arguments: Object.freeze({ action: 'list' }), description: 'Read the current mixer channel bank; it may be incomplete.' }),
   selected_tree_read: Object.freeze({ name: 'cubase_direct', arguments: Object.freeze({ action: 'list', root: 'selected_track', max_nodes: 128, max_depth: 3, max_parameters: 0, include_parameters: false }), description: 'Read a bounded tree of the selected track without parameter values; inspect truncation.' }),
