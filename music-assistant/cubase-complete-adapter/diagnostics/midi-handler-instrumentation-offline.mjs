@@ -46,3 +46,11 @@ export function instrumentForOfflineTesting(source) {
   out = replaceExactlyOnce(out, markers.send, actual => "__montagProbe('send-attempt'); " + actual + " __montagProbe('send-returned');", 'send');
   return out;
 }
+
+// Research prototype only: additionally discard all decoded operations other than hello.
+// This narrows the SysEx dispatch path but does not make a full driver or host read-only.
+export function instrumentHelloOnlyForOfflineTesting(source) {
+  const out = instrumentForOfflineTesting(source);
+  const expected = "try { if (envelope.operation === 'system.hello') { __montagProbe('hello'); } dispatch(complete, envelope); }";
+  return replaceExactlyOnce(out, expected, () => "try { if (envelope.operation !== 'system.hello') { __montagProbe('non-hello-blocked'); return; } __montagProbe('hello'); dispatch(complete, envelope); }", 'hello-only');
+}

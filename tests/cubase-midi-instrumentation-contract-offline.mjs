@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { instrumentForOfflineTesting } from '../music-assistant/cubase-complete-adapter/diagnostics/midi-handler-instrumentation-offline.mjs';
+import { instrumentForOfflineTesting, instrumentHelloOnlyForOfflineTesting } from '../music-assistant/cubase-complete-adapter/diagnostics/midi-handler-instrumentation-offline.mjs';
 
 const src = readFileSync(new URL('../music-assistant/cubase-complete-adapter/source/src/CubaseCompleteMcp.Core/MidiRemoteDriverGenerator.cs', import.meta.url), 'utf8');
 function raw(name) {
@@ -41,5 +41,29 @@ try {
     summaries.push(summary);
   }
   assert.deepEqual(summaries[1], summaries[0], 'contract summary changed');
-  console.log(`PASS: ${summaries[0].checks} existing mock contract checks, baseline and instrumented; no live Cubase`);
+  const harnessText = readFileSync(harness, 'utf8');
+  const split = harnessText.indexOf("scenario('hello and capabilities'");
+  assert.ok(split > 0 && harnessText.indexOf("scenario('hello and capabilities'", split + 1) < 0);
+  const helloHarness = harnessText.slice(0, split) + `
+scenario('hello-only', {}, function (host) {
+  var hello = ok(host, 'hello', 'system.hello', { client_nonce: 'n1' });
+  check('nonce matches', !!hello && hello.client_nonce === 'n1');
+  var before = JSON.stringify(host.calls);
+  ['status.get', 'command.execute', 'transport.set', 'track.set', 'mixer.set', 'plugin.set', 'direct.set', 'project.set'].forEach(function (name) {
+    var result = send(host, name, {});
+    check('blocked ' + name, result.terminal === null && result.all.length === 0);
+  });
+  check('no mock host calls by blocked commands', JSON.stringify(host.calls) === before);
+});
+console.log(JSON.stringify({checks: checks, failures: failures}));
+if (failures.length) process.exitCode = 1;
+`;
+  const restricted = join(tmp, 'hello-only.js'), isolatedHarness = join(tmp, 'hello-harness.mjs');
+  writeFileSync(restricted, instrumentHelloOnlyForOfflineTesting(mockDriver), {flag:'wx'});
+  writeFileSync(isolatedHarness, helloHarness, {flag:'wx'});
+  const limited = spawnSync(process.execPath, [isolatedHarness, restricted], {encoding:'utf8', timeout:120000, maxBuffer:16 * 1024 * 1024});
+  assert.equal(limited.error, undefined); assert.equal(limited.status, 0, limited.stdout + '\n' + limited.stderr);
+  const limitedSummary = JSON.parse(limited.stdout.trim().split('\n').findLast(line => line.startsWith('{')));
+  assert.equal(limitedSummary.checks, 11); assert.deepEqual(limitedSummary.failures, []);
+  console.log(`PASS: ${summaries[0].checks} mock contract checks for baseline and instrumented, plus ${limitedSummary.checks} hello-only checks; no live Cubase`);
 } finally { rmSync(tmp, { recursive: true, force: true }); }
