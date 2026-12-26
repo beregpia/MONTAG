@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Офлайн-прототип MIDI-наблюдателя</title></head>
+<body>
+<h1>Пассивный MIDI-наблюдатель</h1>
+<p>Порт: CubaseMCP To Cubase. Только счётчики; без отправки MIDI и без сохранения содержимого сообщений.</p>
+<p>Открытие порта может помешать другим приложениям. Это эксперимент; результат не доказывает получение Cubase. Закрой эту вкладку после проверки.</p>
+<button id="start" type="button">Открыть вход и начать</button> <button id="stop" type="button" disabled>Остановить</button>
+<p id="notice">Ожидание. Разрешение браузера на SysEx потребуется после нажатия.</p>
+<pre id="result" aria-live="polite"></pre>
+<script type="module" src="/midi-passive-monitor-ui.mjs"></script>
+</body></html>
