@@ -6,7 +6,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
-const PIPE = String.raw`\\.\pipe\CubaseCompleteMcp.v2`;
+export const BROKER_PIPE_PATH = String.raw`\\.\pipe\CubaseCompleteMcp.v2`;
 const RELEASE = 'montag-pulse-290f2c9-3c7c126c';
 const DRIVER_BUILD = '783dae30054f3ff4be4ea77eea8c2b9d4f2f605db797e74fa5e54b81b65f4527';
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -79,7 +79,11 @@ export function queryOnce(socket, timeoutMs = 30000) {
       try { finish(null, summarize(JSON.parse(buffer.subarray(4).toString('utf8')), id)); }
       catch (error) { finish(error?.code === 'DIAGNOSTICS_RESPONSE_INVALID' ? error : fail('BROKER_RESPONSE_INVALID')); }
     });
-    socket.on('error', () => finish(fail('BROKER_CONNECTION_ERROR')));
+    socket.on('error', error => {
+      const known = new Set(['ENOENT', 'EACCES', 'EPERM', 'EBUSY', 'ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ETIMEDOUT']);
+      const code = known.has(error?.code) ? error.code : 'OTHER';
+      finish(fail(`BROKER_${sent ? 'IO' : 'CONNECT'}_${code}`));
+    });
     socket.on('end', () => finish(fail('BROKER_CLOSED')));
     socket.on('close', () => finish(fail('BROKER_CLOSED')));
   });
@@ -87,7 +91,7 @@ export function queryOnce(socket, timeoutMs = 30000) {
 
 async function main() {
   if (process.platform !== 'win32' || process.argv.length !== 3 || process.argv[2] !== '--authorized-broker-diagnostics') throw fail('WINDOWS_EXPLICIT_READONLY_REQUIRED');
-  const result = await queryOnce(net.createConnection(PIPE));
+  const result = await queryOnce(net.createConnection(BROKER_PIPE_PATH));
   console.log(JSON.stringify(result, null, 2));
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
