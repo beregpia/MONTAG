@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { EXPECTED_DRIVER_SHA256 } from './midi-driver-offline-check.mjs';
-import { instrumentForOfflineTesting, instrumentHelloOnlyForOfflineTesting } from './midi-handler-instrumentation-offline.mjs';
+import { instrumentForOfflineTesting, instrumentHelloOnlyForOfflineTesting, classifySendMarkersForOfflineTesting } from './midi-handler-instrumentation-offline.mjs';
 
 const hash = data => createHash('sha256').update(data).digest('hex');
 function checkInside(root, child) { const p = relative(root, child); return p === '' || (!p.startsWith('..' + (process.platform === 'win32' ? '\\' : '/')) && p !== '..' && !isAbsolute(p)); }
@@ -28,7 +28,8 @@ function main() {
   const bytes = readFileSync(driver);
   if (hash(bytes) !== EXPECTED_DRIVER_SHA256) throw Error('SOURCE_HASH_MISMATCH');
   const original = new TextDecoder('utf-8', {fatal:true}).decode(bytes);
-  const full = instrumentForOfflineTesting(original), restricted = instrumentHelloOnlyForOfflineTesting(original);
+  const full = classifySendMarkersForOfflineTesting(instrumentForOfflineTesting(original));
+  const restricted = classifySendMarkersForOfflineTesting(instrumentHelloOnlyForOfflineTesting(original));
   new vm.Script(original); new vm.Script(full); new vm.Script(restricted);
   const testHarness = fileURLToPath(new URL('../source/tests/CubaseCompleteMcp.Tests/DriverContract/driver-contract.mjs', import.meta.url));
   const harnessText = readFileSync(testHarness, 'utf8');

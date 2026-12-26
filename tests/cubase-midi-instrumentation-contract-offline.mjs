@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { instrumentForOfflineTesting, instrumentHelloOnlyForOfflineTesting } from '../music-assistant/cubase-complete-adapter/diagnostics/midi-handler-instrumentation-offline.mjs';
+import { instrumentForOfflineTesting, instrumentHelloOnlyForOfflineTesting, classifySendMarkersForOfflineTesting } from '../music-assistant/cubase-complete-adapter/diagnostics/midi-handler-instrumentation-offline.mjs';
 
 const src = readFileSync(new URL('../music-assistant/cubase-complete-adapter/source/src/CubaseCompleteMcp.Core/MidiRemoteDriverGenerator.cs', import.meta.url), 'utf8');
 function raw(name) {
@@ -31,7 +31,7 @@ const harness = new URL('../music-assistant/cubase-complete-adapter/source/tests
 const tmp = mkdtempSync(join(tmpdir(), 'montag-offline-driver-'));
 try {
   const summaries = [];
-  for (const [name, text] of [['baseline', mockDriver], ['instrumented', instrumentForOfflineTesting(mockDriver)]]) {
+  for (const [name, text] of [['baseline', mockDriver], ['instrumented', instrumentForOfflineTesting(mockDriver)], ['classified', classifySendMarkersForOfflineTesting(instrumentForOfflineTesting(mockDriver))]]) {
     const file = join(tmp, name + '.js'); writeFileSync(file, text, { flag: 'wx' });
     const result = spawnSync(process.execPath, [fileURLToPath(harness), file], { encoding: 'utf8', timeout: 120000, maxBuffer: 16 * 1024 * 1024 });
     assert.equal(result.error, undefined, `${name}: ${result.error}`);
@@ -41,6 +41,7 @@ try {
     summaries.push(summary);
   }
   assert.deepEqual(summaries[1], summaries[0], 'contract summary changed');
+  assert.deepEqual(summaries[2], summaries[0], 'classified contract summary changed');
   const harnessText = readFileSync(harness, 'utf8');
   const split = harnessText.indexOf("scenario('hello and capabilities'");
   assert.ok(split > 0 && harnessText.indexOf("scenario('hello and capabilities'", split + 1) < 0);
@@ -59,7 +60,7 @@ console.log(JSON.stringify({checks: checks, failures: failures}));
 if (failures.length) process.exitCode = 1;
 `;
   const restricted = join(tmp, 'hello-only.js'), isolatedHarness = join(tmp, 'hello-harness.mjs');
-  writeFileSync(restricted, instrumentHelloOnlyForOfflineTesting(mockDriver), {flag:'wx'});
+  writeFileSync(restricted, classifySendMarkersForOfflineTesting(instrumentHelloOnlyForOfflineTesting(mockDriver)), {flag:'wx'});
   writeFileSync(isolatedHarness, helloHarness, {flag:'wx'});
   const limited = spawnSync(process.execPath, [isolatedHarness, restricted], {encoding:'utf8', timeout:120000, maxBuffer:16 * 1024 * 1024});
   assert.equal(limited.error, undefined); assert.equal(limited.status, 0, limited.stdout + '\n' + limited.stderr);

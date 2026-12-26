@@ -54,3 +54,14 @@ export function instrumentHelloOnlyForOfflineTesting(source) {
   const expected = "try { if (envelope.operation === 'system.hello') { __montagProbe('hello'); } dispatch(complete, envelope); }";
   return replaceExactlyOnce(out, expected, () => "try { if (envelope.operation !== 'system.hello') { __montagProbe('non-hello-blocked'); return; } __montagProbe('hello'); dispatch(complete, envelope); }", 'hello-only');
 }
+
+// A second offline variant distinguishes outgoing event, response, error, and other frames.
+// Per-kind budgets prevent startup state events from exhausting response/error markers.
+// A send-returned marker still cannot prove delivery, and no live deployment is authorized.
+export function classifySendMarkersForOfflineTesting(instrumented) {
+  if (instrumented.includes('__montagSendCategory')) throw new Error('Already classified');
+  const existing = "__montagProbe('send-attempt'); " + markers.send + " __montagProbe('send-returned');";
+  const updated = "var __montagSendCategory = kind === KIND.event ? 'event' : kind === KIND.response ? 'response' : kind === KIND.nack ? 'error' : 'other'; " +
+    "__montagProbe('send-' + __montagSendCategory + '-attempt'); " + markers.send + " __montagProbe('send-' + __montagSendCategory + '-returned');";
+  return replaceExactlyOnce(instrumented, existing, () => updated, 'classified-send');
+}
