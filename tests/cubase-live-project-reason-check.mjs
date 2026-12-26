@@ -11,6 +11,7 @@ assert.deepEqual(calls, ['project_read']);
 assert.equal(result.title_matches_expected, true);
 assert.equal(result.epoch_present_and_valid, true);
 assert.equal(result.driver_response, 'present');
+assert.equal(result.driver_error_code, null);
 assert.equal(result.playing, 'false');
 assert.equal(result.recording, 'false');
 const unknown = await diagnoseProject(async () => pack({ project_title: 'private', project_epoch: '', driver: { state: { playing: null, recording: true } } }));
@@ -21,8 +22,13 @@ assert.equal(unknown.recording, 'true');
 assert(!JSON.stringify(unknown).includes('private'));
 const err = await diagnoseProject(async () => pack({ ...base, driver: { error: 'private diagnostic' } }));
 assert.equal(err.driver_response, 'error');
+assert.equal(err.driver_error_code, 'OTHER_OR_MISSING_CODE');
 assert.equal(err.playing, 'missing');
 assert(!JSON.stringify(err).includes('private diagnostic'));
+for (const code of ['DRIVER_OFFLINE', 'DRIVER_TIMEOUT', 'STALE_SESSION', 'BACKPRESSURE', 'PROTOCOL_ERROR', 'OPERATION_FAILED', 'STATE_UNKNOWN']) {
+  const diagnostic = await diagnoseProject(async () => pack({ ...base, driver: { error: code } }));
+  assert.equal(diagnostic.driver_error_code, code);
+}
 const strange = await diagnoseProject(async () => pack({ ...base, driver: { state: { playing: 'false', recording: 0 } } }));
 assert.equal(strange.playing, 'unexpected_type');
 assert.equal(strange.recording, 'unexpected_type');

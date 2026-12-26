@@ -26,6 +26,10 @@ export async function diagnoseProject(call) {
     epoch_present_and_valid: epochValid,
     driver_response: d.driver && typeof d.driver === 'object' && !Array.isArray(d.driver)
       ? ('error' in d.driver ? 'error' : 'present') : 'missing_or_invalid',
+    // Only fixed known codes are exposed; do not print upstream messages or arbitrary strings.
+    driver_error_code: ['DRIVER_OFFLINE', 'DRIVER_TIMEOUT', 'STALE_SESSION', 'BACKPRESSURE',
+      'PROTOCOL_ERROR', 'OPERATION_FAILED', 'STATE_UNKNOWN'].includes(d.driver?.error)
+      ? d.driver.error : (d.driver && Object.hasOwn(d.driver, 'error') ? 'OTHER_OR_MISSING_CODE' : null),
     playing: state(d.driver?.state?.playing),
     recording: state(d.driver?.state?.recording),
     notes: ['One project snapshot only; no channel read.', 'Screen and response may describe different moments.', 'No project identity or authorization for mutations is established.']
