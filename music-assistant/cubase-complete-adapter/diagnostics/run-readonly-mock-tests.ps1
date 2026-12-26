@@ -8,7 +8,7 @@ try {
     if ($LASTEXITCODE -ne 0 -or $v -notmatch '^v(\d+)\.') { throw 'Cannot determine Node.js version.' }
     if ([int]$Matches[1] -lt 18) { throw 'Node.js 18 or newer is required. Nothing was installed.' }
     Write-Host "Node: $v"
-    foreach ($test in @('tests/cubase-readonly-mcp-gate.mjs', 'tests/cubase-readonly-mcp-gate-failures.mjs', 'tests/cubase-fx-dialog-ocr-offline.mjs')) {
+    foreach ($test in @('tests/cubase-readonly-mcp-gate.mjs', 'tests/cubase-readonly-mcp-gate-failures.mjs', 'tests/cubase-fx-dialog-ocr-offline.mjs', 'tests/cubase-live-readonly-project-check.mjs')) {
         & $node.Source $test
         if ($LASTEXITCODE -ne 0) { throw "Test failed: $test" }
     }

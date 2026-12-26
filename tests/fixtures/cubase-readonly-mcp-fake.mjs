@@ -10,8 +10,16 @@ input.on('line', line => {
   if (mode === 'error-call' && message.method === 'tools/call') {
     process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, error: { code: -32603, message: 'fake error' } }) + '\n'); return;
   }
-  const result = message.method === 'initialize'
-    ? { protocolVersion: '2025-03-26', capabilities: {}, serverInfo: { name: 'fake', version: '1' } }
-    : { content: [{ type: 'text', text: JSON.stringify({ method: message.method, params: message.params }) }] };
+  let result;
+  if (message.method === 'initialize') result = { protocolVersion: '2025-03-26', capabilities: {}, serverInfo: { name: 'fake', version: '1' } };
+  else if (mode === 'live-fixture') {
+    let data;
+    if (message.params?.name === 'cubase_project' && message.params.arguments?.action === 'get')
+      data = { project_title: 'Cubase Pro Проект - MCP-DRUM-TEST', project_epoch: 'fixture-epoch', driver: { state: { playing: false, recording: false } } };
+    else if (message.params?.name === 'cubase_track' && message.params.arguments?.action === 'list')
+      data = { scope: 'vst_mixer', available_channel_count: 2, truncated: false, bank_truncated: false, channels: [{ title: 'Stereo Out' }, { title: 'FAKE' }] };
+    else process.exit(9);
+    result = { content: [{ type: 'text', text: JSON.stringify({ status: 'Ok', data }) }] };
+  } else result = { content: [{ type: 'text', text: JSON.stringify({ method: message.method, params: message.params }) }] };
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, result }) + '\n');
 });
