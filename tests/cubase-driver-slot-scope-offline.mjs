@@ -36,5 +36,6 @@ try {
   const summary = JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1));
   assert.deepEqual(summary.failures, []); assert.ok(summary.checks >= 188);
   assert.ok(summary.groups['PLUGIN-READ-01 slot object must remain in target subtree'] >= 17);
+  assert.ok(summary.groups['SEND-WRITE-AUDIT root and child semantics'] >= 5);
   console.log(`PASS: ${summary.checks} checks on reconstructed JS and mock host only; no .NET, Windows, Cubase or Nexus.`);
 } finally { rmSync(temporary, { recursive: true, force: true }); }

@@ -559,6 +559,19 @@ scenario('F08 snapshot truncation', {}, function (host) {
   refused(host, 'direct.set without a target', 'direct.set', { root: 'mixer', object_id: 2000, parameter_tag: 0, process_value: 0.1 }, 'TARGET_REQUIRED');
 });
 
+// Fake-only warning for a future Send writer: an object ID from selected_track is not automatically an ID in
+// the mixer root, and subtree membership alone cannot establish which child or parameter was intended.
+scenario('SEND-WRITE-AUDIT root and child semantics', {}, function (host) {
+  const target = channelTarget(host, 0), before = host.calls.directWrites.length;
+  refused(host, 'selected-root object used against mixer target', 'direct.set',
+    { target: target, object_id: 102, parameter_tag: 0, process_value: 0.2 }, 'TARGET_SCOPE_MISMATCH');
+  check('wrong-root rejection made no fake-host write', host.calls.directWrites.length === before);
+  const result = ok(host, 'in-scope non-Send child', 'direct.set',
+    { target: target, object_id: 2001, parameter_tag: 0, process_value: 0.2 });
+  check('scope membership alone allows the mock EQ child', result && result.mutation_sent === true &&
+    host.calls.directWrites.length === before + 1 && host.calls.directWrites[before].objectId === 2001);
+});
+
 group('host object lifetime');
 check('no scenario created a host object after script load', runtimeCreations === 0, runtimeCreations);
 check('no scenario called HostObject getUniqueIDString/getRuntimeID', hostIdGetterCalls === 0, hostIdGetterCalls);
