@@ -98,7 +98,7 @@ export async function observeSelectedSendTree(call) {
 // The injected function is used by offline tests; failure to persist means unknown outcome, never retry.
 export async function runSelectedTreeOnce(stage, invoke, prefix = 'selected-send-tree') {
   if (typeof stage !== 'string' || typeof invoke !== 'function' ||
-      !['selected-send-tree', 'selected-send-parameters', 'selected-context-diagnostic'].includes(prefix)) throw fail('INVALID_ONCE_CONFIGURATION');
+      !['selected-send-tree', 'selected-send-parameters', 'selected-context-diagnostic', 'selected-send-after-selection'].includes(prefix)) throw fail('INVALID_ONCE_CONFIGURATION');
   const st = lstatSync(stage);
   if (!st.isDirectory() || st.isSymbolicLink()) throw fail('UNSAFE_STAGE');
   const marker = path.join(stage, `${prefix}.once`);

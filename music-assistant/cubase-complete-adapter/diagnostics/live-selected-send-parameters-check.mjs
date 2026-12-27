@@ -107,7 +107,7 @@ export async function observeSelectedSendParameters(call) {
       'Parameter tags and values are ephemeral observations; no routing semantics or write safety are established.',
       'A bounded parameter tree may omit objects; the pipe peer is not authenticated.']};
 }
-async function liveRead() {
+export async function liveRead() {
   const server=validateRelease(RELEASE_ROOT,MANIFEST_HASH), connection=launchGate(server);
   try {
     const hello=await connection.request('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'montag-send-parameters',version:'0.1'}});
