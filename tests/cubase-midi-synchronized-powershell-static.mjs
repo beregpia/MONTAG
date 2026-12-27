@@ -18,6 +18,8 @@ for(const part of ['if (-not $Authorized)',"[PlatformID]::Win32NT",'Get-FileHash
 assert.ok(text.indexOf('if (-not $Authorized)')<text.indexOf('Start-Process'));
 assert.ok(text.includes("$readyPattern = '^Local only: http://127\\.0\\.0\\.1:[0-9]+/$'"));
 assert.ok(text.includes("'Local only: http://127X0X0X1:12345/' -match $readyPattern"));
+assert.ok(text.includes("$restoreCode = 'RESTORE-' + [guid]::NewGuid()"));
+assert.ok(text.includes('} while ($answer -ne $restoreCode)'));
 assert.ok(text.indexOf('Mock test failed')<text.indexOf('[IO.File]::Replace($tmp, $Driver, $backup)'));
 assert.ok(text.indexOf('synchronized-query-once.marker')<text.indexOf('[IO.File]::Replace($tmp, $Driver, $backup)'));
 assert.equal((text.match(/Start-Process/g)||[]).length,1);

@@ -1,7 +1,7 @@
 # Offline-only fixture rehearsal for the experimental wrapper. No Cubase, MIDI, HTTP, Node, or real driver.
 # The transformed copy is only used with freshly-created synthetic files under a new temp directory.
 $ErrorActionPreference = 'Stop'
-$expectedSourceHash = 'a9794b6d7379da1a1c7db200a49ac2a503043e7baee2b9a153c965bc783cd94a'
+$expectedSourceHash = '6e67e8794c0808a04cea102accb31ecf772933efd36d697ebae3c99e61304e05'
 $source = Join-Path $PSScriptRoot 'run-synchronized-midi-check.ps1'
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'Windows required.' }
 if ((Get-FileHash -Algorithm SHA256 -LiteralPath $source).Hash -ne $expectedSourceHash) { throw 'Draft source hash mismatch.' }
@@ -42,11 +42,11 @@ try {
         $copy = Replace-Once $draft '8909d96c973c262c01d8640eb835d7509fd3bc4db8312258302df4294abef1b8' $originalHash
         $copy = Replace-Once $copy '465296ab4d0639e964df5240dbf5cf2e70cf025a9cc1f3cbfd97addc70c01b45' $probeHash
         $copy = Replace-Once $copy '77bdff912b1c569b3e693fe126f619337c3e9d73dafbc4d0bf1d4f1f6a145761' $nodeHash
-        $prompt = '[void](Read-Host ''After closing the tab, press Enter to restore'')'
+        $prompt = '$answer = Read-Host ("Type $restoreCode to restore after closing the tab")'
         $action = switch ($scenario) {
-            'normal' { '# Simulated user finished.' }
+            'normal' { '$script:offlineReads = 1 + $script:offlineReads; if ($script:offlineReads -lt 3) { $answer = '''' } else { $answer = $restoreCode }' }
             'exception' { 'throw ''SYNTHETIC_EXCEPTION_AFTER_INSTALL''' }
-            'external-change' { '[IO.File]::WriteAllText($Driver, ''synthetic external change'')' }
+            'external-change' { '[IO.File]::WriteAllText($Driver, ''synthetic external change''); $answer = $restoreCode' }
         }
         $copy = Replace-Once $copy $prompt $action
         $fixtureScript = Join-Path $dir 'synthetic-copy.ps1'
@@ -56,6 +56,7 @@ try {
         $captured = @(& $fixtureScript -NodeExe $node -ProbeStage $stage -Driver $driver -Authorized *>&1)
         $messages = ($captured | Out-String)
         if ($messages -notmatch 'INSTALL_OK') { throw 'Synthetic installation was not verified.' }
+        if ($scenario -eq 'normal' -and ([regex]::Matches($messages, 'RESTORE_CONFIRMATION_REQUIRED')).Count -ne 2) { throw 'Synthetic confirmation did not reject two empty inputs.' }
         if ($scenario -eq 'external-change' -and $messages -notmatch 'RESTORE_NOT_CONFIRMED') { throw 'Expected synthetic restore warning missing.' }
         if ($scenario -ne 'external-change' -and $messages -notmatch 'RESTORE_OK') { throw 'Expected synthetic restore confirmation missing.' }
         $backup = Join-Path $stage 'synchronized-original-before.backup'

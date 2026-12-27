@@ -16,5 +16,7 @@ assert.equal((section.match(/Start-Process/g)||[]).length,1);
 assert.ok(section.includes('& $NodeExe $test'));
 assert.doesNotMatch(rest,/Start-Process|&\s*\$NodeExe|Invoke-WebRequest|Invoke-RestMethod/i);
 assert.equal(source.split('if (-not $Authorized)').length,2);
-assert.equal(source.split("[void](Read-Host 'After closing the tab, press Enter to restore')").length,2);
+assert.equal(source.split('$answer = Read-Host ("Type $restoreCode to restore after closing the tab")').length,2);
+assert.ok(source.includes('} while ($answer -ne $restoreCode)'));
+assert.ok(harness.includes("'RESTORE_CONFIRMATION_REQUIRED')).Count -ne 2"));
 console.log('PASS: synthetic harness static checks only; PowerShell is not executed');

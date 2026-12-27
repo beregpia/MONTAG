@@ -108,7 +108,13 @@ try {
     Write-Host 'When ready, click the ONE query button within 60 seconds; wait for the page result.'
     Write-Host 'Copy the complete page result for reporting, then close the browser tab.'
     Write-Host 'If anything fails, do not retry; close the tab and return here to restore.'
-    [void](Read-Host 'After closing the tab, press Enter to restore')
+    # A unique confirmation prevents buffered newlines from silently ending the live observation.
+    $restoreCode = 'RESTORE-' + [guid]::NewGuid().ToString('N').Substring(0, 6).ToUpperInvariant()
+    do {
+        $answer = Read-Host ("Type $restoreCode to restore after closing the tab")
+        if ($null -eq $answer) { throw 'Console input closed; restoring.' }
+        if ($answer -ne $restoreCode) { Write-Host 'RESTORE_CONFIRMATION_REQUIRED: type the displayed code, not just Enter.' }
+    } while ($answer -ne $restoreCode)
 }
 catch {
     $failure = $_.Exception.Message
