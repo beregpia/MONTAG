@@ -1,0 +1,20 @@
+// Static checks of the Windows-only synthetic rehearsal. Does not execute PowerShell.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+const base=new URL('../music-assistant/cubase-complete-adapter/diagnostics/', import.meta.url);
+const source=readFileSync(new URL('run-synchronized-midi-check.ps1',base),'utf8');
+const harness=readFileSync(new URL('test-synchronized-wrapper-synthetic.ps1',base),'utf8');
+const hash=createHash('sha256').update(source).digest('hex');
+assert.ok(harness.includes(hash));
+for(const phrase of ["@('normal', 'exception', 'external-change')", "'not-an-executable.txt'", "'synthetic-driver.txt'", 'Expected unique test transformation not found.', 'Unexpected process or network invocation.', 'SYNTHETIC_WRAPPER_TEST_OK', 'RESTORE_NOT_CONFIRMED', '*>&1']) assert.ok(harness.includes(phrase),phrase);
+const start=source.indexOf('    Push-Location $root');
+const end=source.indexOf('    # Recheck immediately before touching the driver;');
+assert.ok(start>=0&&end>start);
+const section=source.slice(start,end), rest=source.slice(0,start)+source.slice(end);
+assert.equal((section.match(/Start-Process/g)||[]).length,1);
+assert.ok(section.includes('& $NodeExe $test'));
+assert.doesNotMatch(rest,/Start-Process|&\s*\$NodeExe|Invoke-WebRequest|Invoke-RestMethod/i);
+assert.equal(source.split("throw 'DRAFT ONLY: Windows verification required. Do not use for a live diagnostic.'").length,2);
+assert.equal(source.split("[void](Read-Host 'After closing the tab, press Enter to restore')").length,2);
+console.log('PASS: synthetic harness static checks only; PowerShell is not executed');
