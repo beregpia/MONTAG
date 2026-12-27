@@ -36,7 +36,7 @@ function typeOrNull(x) {
   if (typeof x === 'number' && Number.isFinite(x)) return x;
   throw fail('PARAMETER_VALUE_INVALID');
 }
-function fxIdentity(d, epoch, driverEpoch, selectedId) {
+export function fxIdentity(d, epoch, driverEpoch, selectedId) {
   if (d.truncated !== false || d.bank_truncated !== false) throw fail('MIXER_CHANNELS_INCOMPLETE');
   const matches = d.channels.filter(c => c?.title === FX_TITLE);
   if (matches.length !== 1) throw fail('FX_CHANNEL_MISSING_OR_AMBIGUOUS');
@@ -89,7 +89,7 @@ function sendSlot(d, selectedId) {
       nodes_with_truncated_parameters:t.nodes_with_truncated_parameters}};
 }
 
-function checkedProject(d, phase) {
+export function checkedProject(d, phase) {
   try { return project(d); }
   catch (error) {
     if (error?.code !== 'PROJECT_OR_TRANSPORT_MISMATCH') throw error;
