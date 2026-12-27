@@ -98,7 +98,7 @@ export async function observeSelectedSendTree(call) {
 // The injected function is used by offline tests; failure to persist means unknown outcome, never retry.
 export async function runSelectedTreeOnce(stage, invoke, prefix = 'selected-send-tree') {
   if (typeof stage !== 'string' || typeof invoke !== 'function' ||
-      !['selected-send-tree', 'selected-send-parameters', 'selected-context-diagnostic', 'selected-send-after-selection', 'selected-send-post-manual'].includes(prefix)) throw fail('INVALID_ONCE_CONFIGURATION');
+      !['selected-send-tree', 'selected-send-parameters', 'selected-context-diagnostic', 'selected-send-after-selection', 'selected-send-post-manual', 'selected-send-post-manual-followup'].includes(prefix)) throw fail('INVALID_ONCE_CONFIGURATION');
   const st = lstatSync(stage);
   if (!st.isDirectory() || st.isSymbolicLink()) throw fail('UNSAFE_STAGE');
   const marker = path.join(stage, `${prefix}.once`);
@@ -117,6 +117,13 @@ export async function runSelectedTreeOnce(stage, invoke, prefix = 'selected-send
     } catch (error) {
       const code = typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{2,60}$/.test(error.code) ? error.code : 'UNEXPECTED_ERROR';
       result = {status:'stopped', reason:code, retry_automatically:false};
+      const d=error?.project_check, states=['true','false','null','missing','invalid'];
+      if (code === 'PROJECT_OR_TRANSPORT_MISMATCH' && isObject(d) &&
+          ['before_send_read','after_send_read'].includes(d.phase) && typeof d.title_matches_expected === 'boolean' &&
+          typeof d.epoch_valid === 'boolean' && states.includes(d.playing) && states.includes(d.recording)) {
+        result.project_check={phase:d.phase,title_matches_expected:d.title_matches_expected,epoch_valid:d.epoch_valid,
+          playing:d.playing,recording:d.recording};
+      }
     }
     const text = JSON.stringify(result, null, 2) + '\n';
     if (Buffer.byteLength(text) > 128 * 1024) throw fail('RESULT_TOO_LARGE');

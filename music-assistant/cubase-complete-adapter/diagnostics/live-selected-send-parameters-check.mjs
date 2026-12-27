@@ -89,15 +89,25 @@ function sendSlot(d, selectedId) {
       nodes_with_truncated_parameters:t.nodes_with_truncated_parameters}};
 }
 
+function checkedProject(d, phase) {
+  try { return project(d); }
+  catch (error) {
+    if (error?.code !== 'PROJECT_OR_TRANSPORT_MISMATCH') throw error;
+    const state = x => x === true ? 'true' : x === false ? 'false' : x === null ? 'null' : x === undefined ? 'missing' : 'invalid';
+    error.project_check = {phase, title_matches_expected:d?.project_title === 'Cubase Pro Проект - MCP-DRUM-TEST',
+      epoch_valid:text(d?.project_epoch), playing:state(d?.driver?.state?.playing), recording:state(d?.driver?.state?.recording)};
+    throw error;
+  }
+}
 export async function observeSelectedSendParameters(call) {
   if (typeof call !== 'function') throw fail('READ_ADAPTER_REQUIRED');
-  const p1=project(unpack(await call('project_read')));
+  const p1=checkedProject(unpack(await call('project_read')),'before_send_read');
   const m1=unpack(await call('mixer_channels_read'));
   const s1=selection(m1,p1), f1=fxIdentity(m1,p1,s1.driver_epoch,s1.unique_id);
   const slot=sendSlot(unpack(await call('selected_send_parameters_read')),s1.unique_id);
   const m2=unpack(await call('mixer_channels_read'));
   const s2=selection(m2,p1), f2=fxIdentity(m2,p1,s2.driver_epoch,s2.unique_id);
-  const p2=project(unpack(await call('project_read')));
+  const p2=checkedProject(unpack(await call('project_read')),'after_send_read');
   if (p1 !== p2 || s1.unique_id !== s2.unique_id || s1.runtime_id !== s2.runtime_id || s1.driver_epoch !== s2.driver_epoch ||
       f1.unique_id !== f2.unique_id || f1.runtime_id !== f2.runtime_id) throw fail('CONTEXT_CHANGED');
   return {status:'observed', project_title:'Cubase Pro Проект - MCP-DRUM-TEST', selected_track:TRACK_TITLE,

@@ -38,6 +38,8 @@ assert.equal(result.project_identity_verified,false);assert.equal(result.selecti
 for(const secret of ['private-track','private-fx','private-epoch','object_id','runtime_id','handle'])assert.ok(!JSON.stringify(result).includes(secret),secret);
 const rejects=(f,code)=>assert.rejects(run(f),e=>e.code===code);
 await rejects((d,n)=>{if(n==='project_read')d.driver.state.recording=true;return d;},'PROJECT_OR_TRANSPORT_MISMATCH');
+await assert.rejects(run((d,n,c)=>{if(n==='project_read'&&c.ps===2)d.driver.state.playing=true;return d;}),e=>
+  e.code==='PROJECT_OR_TRANSPORT_MISMATCH' && e.project_check.phase==='after_send_read' && e.project_check.playing==='true');
 await rejects((d,n)=>{if(n==='mixer_channels_read')d.selected.title='OTHER';return d;},'SELECTION_UNAVAILABLE_OR_MISMATCH');
 await rejects((d,n)=>{if(n==='mixer_channels_read')d.channels=d.channels.filter(c=>c.title!=='MONTAG_TEST_VRoom');return d;},'FX_CHANNEL_MISSING_OR_AMBIGUOUS');
 await rejects((d,n)=>{if(n==='mixer_channels_read')d.channels.push(fx());return d;},'FX_CHANNEL_MISSING_OR_AMBIGUOUS');
