@@ -1,7 +1,7 @@
-# Offline-only fixture rehearsal for the locked draft wrapper. No Cubase, MIDI, HTTP, Node, or real driver.
+# Offline-only fixture rehearsal for the experimental wrapper. No Cubase, MIDI, HTTP, Node, or real driver.
 # The transformed copy is only used with freshly-created synthetic files under a new temp directory.
 $ErrorActionPreference = 'Stop'
-$expectedSourceHash = '6ee28b25ee4321d66ecf146d164afc3287d42b433455ef12bf691e88167ce98b'
+$expectedSourceHash = 'a9794b6d7379da1a1c7db200a49ac2a503043e7baee2b9a153c965bc783cd94a'
 $source = Join-Path $PSScriptRoot 'run-synchronized-midi-check.ps1'
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'Windows required.' }
 if ((Get-FileHash -Algorithm SHA256 -LiteralPath $source).Hash -ne $expectedSourceHash) { throw 'Draft source hash mismatch.' }
@@ -20,7 +20,7 @@ if ($start -lt 0 -or $end -le $start) { throw 'Expected test/server section not 
 $section = $draft.Substring($start, $end - $start)
 if (([regex]::Matches($section, 'Start-Process')).Count -ne 1 -or -not $section.Contains('& $NodeExe $test')) { throw 'Unexpected server/test section.' }
 $draft = $draft.Substring(0, $start) + "    `$line = 'offline fixture, no server'`r`n" + $draft.Substring($end)
-$draft = Replace-Once $draft "throw 'DRAFT ONLY: Windows verification required. Do not use for a live diagnostic.'" '# Lock removed only in this throwaway synthetic copy.'
+if (-not $draft.Contains('if (-not $Authorized)')) { throw 'Expected authorization guard missing.' }
 if ($draft -match 'Start-Process|&\s*\$NodeExe|Invoke-WebRequest|Invoke-RestMethod') { throw 'Unexpected process or network invocation.' }
 
 $root = Join-Path $env:TEMP ('montag-synthetic-wrapper-' + [guid]::NewGuid().ToString('N'))

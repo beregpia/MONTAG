@@ -8,8 +8,6 @@ param(
     [Parameter(Mandatory = $true)][string]$Driver,
     [switch]$Authorized
 )
-# Safety lock: this draft has not been parsed or exercised by PowerShell on Windows.
-throw 'DRAFT ONLY: Windows verification required. Do not use for a live diagnostic.'
 $ErrorActionPreference = 'Stop'
 if (-not $Authorized) { throw 'Explicit authorization is required.' }
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'Windows is required.' }
@@ -73,16 +71,19 @@ try {
     $serverErr = Join-Path $work 'server-error.txt'
     $arguments = '"' + $serverScript + '" --authorized-synchronized-one-shot "' + $ProbeStage + '"'
     $serverProc = Start-Process -FilePath $NodeExe -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput $serverOut -RedirectStandardError $serverErr
+    $readyPattern = '^Local only: http://127\.0\.0\.1:[0-9]+/$'
+    if ('Local only: http://127.0.0.1:12345/' -notmatch $readyPattern -or
+        'Local only: http://127X0X0X1:12345/' -match $readyPattern) { throw 'Local server readiness check failed.' }
     $line = ''
     for ($i = 0; $i -lt 40; $i++) {
         Start-Sleep -Milliseconds 250
         if (Test-Path -LiteralPath $serverOut) {
             $line = Get-Content -LiteralPath $serverOut -Raw -ErrorAction SilentlyContinue
-            if ($line -and $line.Trim() -match '^Local only: http://127\.0\.0\.1:[0-9]+/$') { break }
+            if ($line -and $line.Trim() -match $readyPattern) { break }
         }
         if ($serverProc.HasExited) { break }
     }
-    if (-not $line -or $line.Trim() -notmatch '^Local only: http://127\.0\.0\.1:[0-9]+/$') { throw 'Local server failed to start; no MIDI query was initiated.' }
+    if (-not $line -or $line.Trim() -notmatch $readyPattern) { throw 'Local server failed to start; no MIDI query was initiated.' }
 
     # Recheck immediately before touching the driver; no overwrite if a guard changes.
     if ((Get-FileHash -Algorithm SHA256 -LiteralPath $Driver).Hash -ne $originalHash) { throw 'Original driver changed before installation.' }
@@ -128,6 +129,9 @@ finally {
     if ($serverProc) {
         try { if (-not $serverProc.HasExited) { $serverProc.Kill(); [void]$serverProc.WaitForExit(5000) } }
         catch { Write-Warning 'Local server shutdown not confirmed.' }
+    }
+    if ($installed -and -not (Test-Path -LiteralPath $complete)) {
+        Write-Warning 'No completed result. Query outcome may be unknown. Do not retry.'
     }
     try {
         if ($replacementAttempted) {

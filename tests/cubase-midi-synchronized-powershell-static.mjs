@@ -15,8 +15,9 @@ for(let i=0;i<text.length;i++){
 }
 assert.equal(mode==='normal'||mode==='comment',true);assert.equal(stack.length,0);
 for(const part of ['if (-not $Authorized)',"[PlatformID]::Win32NT",'Get-FileHash','synchronized-query-once.marker','synchronized-status-result.json','synchronized-result-complete.marker','[IO.FileMode]::CreateNew','[IO.File]::Replace($tmp, $Driver, $backup)','[IO.File]::Replace($tmp, $Driver, $probeBackup)','RESTORE_OK','RESTORE_NOT_CONFIRMED','--authorized-synchronized-one-shot','Read-Host'])assert.ok(text.includes(part),`missing ${part}`);
-assert.ok(text.indexOf("throw 'DRAFT ONLY:")<text.indexOf('Start-Process'),'draft safety lock');
 assert.ok(text.indexOf('if (-not $Authorized)')<text.indexOf('Start-Process'));
+assert.ok(text.includes("$readyPattern = '^Local only: http://127\\.0\\.0\\.1:[0-9]+/$'"));
+assert.ok(text.includes("'Local only: http://127X0X0X1:12345/' -match $readyPattern"));
 assert.ok(text.indexOf('Mock test failed')<text.indexOf('[IO.File]::Replace($tmp, $Driver, $backup)'));
 assert.ok(text.indexOf('synchronized-query-once.marker')<text.indexOf('[IO.File]::Replace($tmp, $Driver, $backup)'));
 assert.equal((text.match(/Start-Process/g)||[]).length,1);

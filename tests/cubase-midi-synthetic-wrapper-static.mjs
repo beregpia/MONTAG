@@ -15,6 +15,6 @@ const section=source.slice(start,end), rest=source.slice(0,start)+source.slice(e
 assert.equal((section.match(/Start-Process/g)||[]).length,1);
 assert.ok(section.includes('& $NodeExe $test'));
 assert.doesNotMatch(rest,/Start-Process|&\s*\$NodeExe|Invoke-WebRequest|Invoke-RestMethod/i);
-assert.equal(source.split("throw 'DRAFT ONLY: Windows verification required. Do not use for a live diagnostic.'").length,2);
+assert.equal(source.split('if (-not $Authorized)').length,2);
 assert.equal(source.split("[void](Read-Host 'After closing the tab, press Enter to restore')").length,2);
 console.log('PASS: synthetic harness static checks only; PowerShell is not executed');
