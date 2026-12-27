@@ -33,7 +33,7 @@ if (process.argv[2] === 'fake-server') {
   try {
     await client.connect(transport);
     const tools = await client.listTools();
-    assert.deepEqual(tools.tools.map(t => t.name), ['broker_diagnostics_read', 'project_read', 'mixer_channels_read', 'selected_tree_read']);
+    assert.deepEqual(tools.tools.map(t => t.name), ['broker_diagnostics_read', 'project_read', 'mixer_channels_read', 'selected_tree_read', 'selected_send_parameters_read']);
     const reply = await client.callTool({ name: 'selected_tree_read', arguments: {} });
     const fake = JSON.parse(reply.content[0].text);
     assert.equal(fake.fake, true);

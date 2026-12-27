@@ -5,6 +5,8 @@ import { routeTool } from '../music-assistant/cubase-complete-adapter/diagnostic
 
 assert.equal(routeTool('cubase_direct', { action: 'set' }), null);
 assert.equal(routeTool('selected_tree_read', { action: 'set' }), null);
+assert.equal(routeTool('selected_send_parameters_read', { action: 'set' }), null);
+assert.equal(routeTool('selected_send_parameters_read', { max_nodes: 1024 }), null);
 assert.equal(routeTool('__proto__', {}), null);
 assert.equal(routeTool('selected_tree_read', []), null);
 assert.deepEqual(routeTool('project_read', {}), { name: 'cubase_project', arguments: { action: 'get' } });
@@ -29,7 +31,7 @@ try {
   const init = await call('initialize', { protocolVersion: '2025-03-26', clientInfo: { name: 'test', version: '1' }, capabilities: {} });
   assert.equal(init.result.serverInfo.name, 'montag-readonly-gate-experimental');
   const list = await call('tools/list');
-  assert.deepEqual(list.result.tools.map(t => t.name), ['broker_diagnostics_read', 'project_read', 'mixer_channels_read', 'selected_tree_read']);
+  assert.deepEqual(list.result.tools.map(t => t.name), ['broker_diagnostics_read', 'project_read', 'mixer_channels_read', 'selected_tree_read', 'selected_send_parameters_read']);
   assert.equal((await call('tools/call', { name: 'cubase_command', arguments: { action: 'execute' } })).error.code, -32602);
   assert.equal((await call('tools/call', { name: 'selected_tree_read', arguments: { action: 'set' } })).error.code, -32602);
   assert.equal((await call('tools/call', { name: 'project_read', arguments: {}, extra: true })).error.code, -32602);
@@ -39,6 +41,7 @@ try {
     ['project_read', { name: 'cubase_project', arguments: { action: 'get' } }],
     ['mixer_channels_read', { name: 'cubase_track', arguments: { action: 'list' } }],
     ['selected_tree_read', { name: 'cubase_direct', arguments: { action: 'list', root: 'selected_track', max_nodes: 128, max_depth: 3, max_parameters: 0, include_parameters: false } }],
+    ['selected_send_parameters_read', { name: 'cubase_direct', arguments: { action: 'list', root: 'selected_track', max_nodes: 64, max_depth: 2, max_parameters: 8, include_parameters: true } }],
   ]) {
     const result = await call('tools/call', { name, arguments: {} });
     const echo = JSON.parse(result.result.content[0].text);

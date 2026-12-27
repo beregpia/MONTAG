@@ -20,6 +20,25 @@ input.on('line', line => {
         loopmidi_autostart_attempted: false, loopmidi_autostart_result: 'ready_existing', cubase_restart_required: false } },
       broker_release_id: 'montag-pulse-290f2c9-3c7c126c', midi_last_error: 'midiInOpen failed with MMRESULT 4.', paths: { secret: 'PRIVATE_FIXTURE' }
     } }) }] };
+  } else if (mode === 'selected-send-parameters-fixture') {
+    let data;
+    const selection={kind:'selected_track',title:'SYNTHETIC_DRUM_01',unique_id:'fixture-track-id',runtime_id:22,driver_epoch:3,project_epoch:'fixture-epoch'};
+    const fx={kind:'mixer_channel',title:'MONTAG_TEST_VRoom',unique_id:'fixture-fx-id',runtime_id:23,driver_epoch:3,project_epoch:'fixture-epoch'};
+    if (message.params?.name === 'cubase_project' && message.params.arguments?.action === 'get')
+      data={project_title:'Cubase Pro Проект - MCP-DRUM-TEST',project_epoch:'fixture-epoch',driver:{state:{playing:false,recording:false}}};
+    else if (message.params?.name === 'cubase_track' && message.params.arguments?.action === 'list')
+      data={scope:'vst_mixer',truncated:false,bank_truncated:false,selected:selection,channels:[{...selection,kind:'mixer_channel'},fx]};
+    else if (message.params?.name === 'cubase_direct' && message.params.arguments?.action === 'list' &&
+      JSON.stringify(message.params.arguments) === JSON.stringify({action:'list',root:'selected_track',max_nodes:64,max_depth:2,max_parameters:8,include_parameters:true}))
+      data={root:'selected_track',base_object_id:1,truncated:true,limits:{max_nodes:64,max_depth:2,max_parameters:8,include_parameters:true},
+        truncation:{queued_nodes_unvisited:0,node_limit_children:0,depth_limit_children:1,nodes_with_truncated_parameters:0},
+        nodes:[{object_id:1,parent_id:-1,depth:0,unique_id:'fixture-track-id',unique_name:'Channel',title:'SYNTHETIC_DRUM_01',parameter_total:40},
+          {object_id:2,parent_id:1,depth:1,unique_name:'Sends',title:'Sends',parameter_total:6},
+          {object_id:3,parent_id:2,depth:2,unique_name:'Slot',title:'1',parameter_total:5,parameters_truncated:false,
+            parameters:[{tag:12,title:'Synthetic level',process_value:0,display_value:'-inf',units:'dB',plain_value:-100,value_type:'float',edit_locked:false},
+              {tag:13,title:'Synthetic A'},{tag:14,title:'Synthetic B'},{tag:15,title:'Synthetic C'},{tag:16,title:'Synthetic D'}]}]};
+    else process.exit(9);
+    result={content:[{type:'text',text:JSON.stringify({status:'Ok',data})}]};
   } else if (mode === 'selected-send-fixture') {
     let data;
     const selection = {kind:'selected_track', title:'SYNTHETIC_DRUM_01', unique_id:'fake-private-id', runtime_id:22, driver_epoch:3, project_epoch:'fake-epoch'};

@@ -34,7 +34,7 @@ for (const mode of ['exit-call', 'error-call']) {
     assert.equal((await call('tools/call', { name: 'project_read', arguments: {} })).error.code, -32603);
     const after = await call('tools/list');
     if (mode === 'exit-call') assert.equal(after.error.code, -32002);
-    else assert.equal(after.result.tools.length, 4);
+    else assert.equal(after.result.tools.length, 5);
   } finally { child.stdin.end(); await once(child, 'exit'); }
 }
 console.log('PASS: fake upstream exit, malformed JSON, and error handling; no real Cubase');

@@ -18,7 +18,7 @@ const bounded = x => typeof x === 'string' && x.length > 0 && x.length <= 256 &&
 const safeLabel = x => x === null || x === undefined ? null :
   typeof x === 'string' && x.length <= 256 && !/[\x00-\x1f\x7f]/.test(x) ? x : (() => { throw fail('INVALID_TREE_LABEL'); })();
 
-function unpack(result) {
+export function unpack(result) {
   if (result?.isError || !Array.isArray(result?.content) || result.content.length !== 1 ||
       result.content[0]?.type !== 'text' || typeof result.content[0].text !== 'string' ||
       result.content[0].text.length > 2 * 1024 * 1024) throw fail('MCP_RESULT_INVALID');
@@ -27,13 +27,13 @@ function unpack(result) {
   if (response?.status !== 'Ok' || !isObject(response.data)) throw fail('READ_FAILED');
   return response.data;
 }
-function project(d) {
+export function project(d) {
   if (d.project_title !== EXPECTED_TITLE || !bounded(d.project_epoch) ||
       d.driver?.state?.playing !== false || d.driver?.state?.recording !== false)
     throw fail('PROJECT_OR_TRANSPORT_MISMATCH');
   return d.project_epoch;
 }
-function selection(d, projectEpoch) {
+export function selection(d, projectEpoch) {
   const s = d?.selected;
   if (d?.scope !== 'vst_mixer' || !Array.isArray(d.channels) || d.channels.length > 64 ||
       typeof d.bank_truncated !== 'boolean' || typeof d.truncated !== 'boolean' ||
@@ -96,13 +96,14 @@ export async function observeSelectedSendTree(call) {
 }
 // Persistent create-new reservation prevents this CLI from accidentally repeating a read after a failure.
 // The injected function is used by offline tests; failure to persist means unknown outcome, never retry.
-export async function runSelectedTreeOnce(stage, invoke) {
-  if (typeof stage !== 'string' || typeof invoke !== 'function') throw fail('INVALID_ONCE_CONFIGURATION');
+export async function runSelectedTreeOnce(stage, invoke, prefix = 'selected-send-tree') {
+  if (typeof stage !== 'string' || typeof invoke !== 'function' ||
+      !['selected-send-tree', 'selected-send-parameters'].includes(prefix)) throw fail('INVALID_ONCE_CONFIGURATION');
   const st = lstatSync(stage);
   if (!st.isDirectory() || st.isSymbolicLink()) throw fail('UNSAFE_STAGE');
-  const marker = path.join(stage, 'selected-send-tree.once');
-  const output = path.join(stage, 'selected-send-tree-result.json');
-  const complete = path.join(stage, 'selected-send-tree-complete.marker');
+  const marker = path.join(stage, `${prefix}.once`);
+  const output = path.join(stage, `${prefix}-result.json`);
+  const complete = path.join(stage, `${prefix}-complete.marker`);
   if (existsSync(complete)) throw fail('PREEXISTING_COMPLETION');
   const markFd = openSync(marker, 'wx', 0o600);
   try { writeFileSync(markFd, 'reserved; do not retry\n'); fsyncSync(markFd); }

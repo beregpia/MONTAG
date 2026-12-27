@@ -11,6 +11,7 @@ const routes = Object.freeze({
   project_read: Object.freeze({ name: 'cubase_project', arguments: Object.freeze({ action: 'get' }), description: 'Read the open project title and host state; title is not a unique project identity.' }),
   mixer_channels_read: Object.freeze({ name: 'cubase_track', arguments: Object.freeze({ action: 'list' }), description: 'Read the current mixer channel bank; it may be incomplete.' }),
   selected_tree_read: Object.freeze({ name: 'cubase_direct', arguments: Object.freeze({ action: 'list', root: 'selected_track', max_nodes: 128, max_depth: 3, max_parameters: 0, include_parameters: false }), description: 'Read a bounded tree of the selected track without parameter values; inspect truncation.' }),
+  selected_send_parameters_read: Object.freeze({ name: 'cubase_direct', arguments: Object.freeze({ action: 'list', root: 'selected_track', max_nodes: 64, max_depth: 2, max_parameters: 8, include_parameters: true }), description: 'Read a bounded selected-track tree with parameter values; inspect truncation and do not infer routing semantics.' }),
 });
 const json = value => JSON.stringify(value) + '\n';
 const replyError = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
