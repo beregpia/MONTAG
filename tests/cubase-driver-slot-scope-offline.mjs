@@ -8,6 +8,9 @@ import { spawnSync } from 'node:child_process';
 
 const base = 'music-assistant/cubase-complete-adapter/source';
 const source = readFileSync(`${base}/src/CubaseCompleteMcp.Core/MidiRemoteDriverGenerator.cs`, 'utf8');
+// The experimental setter must remain unreachable until broker/approval integration is designed and reviewed.
+assert.equal((source.match(/experimentalUnwiredGuardedSendLevel/g) || []).length, 1);
+assert.ok(!readFileSync(`${base}/src/CubaseCompleteMcp.Core/MidiProtocolV2.cs`, 'utf8').includes('["send.set"]'));
 const literal = name => {
   const match = source.match(new RegExp(`private const string ${name} = """\\r?\\n([\\s\\S]*?)\\r?\\n""";`));
   assert.ok(match, `missing literal ${name}`); return match[1] + '\n';
@@ -37,5 +40,13 @@ try {
   assert.deepEqual(summary.failures, []); assert.ok(summary.checks >= 188);
   assert.ok(summary.groups['PLUGIN-READ-01 slot object must remain in target subtree'] >= 17);
   assert.ok(summary.groups['SEND-WRITE-AUDIT root and child semantics'] >= 5);
+  assert.ok(summary.groups['GUARDED-SEND-UNWIRED successful fake callback'] >= 4);
+  assert.ok(Object.keys(summary.groups).filter(x => x.startsWith('GUARDED-SEND-UNWIRED refuses ')).length >= 31);
+  assert.ok(summary.groups['GUARDED-SEND-UNWIRED fake level change during reads'] >= 2);
+  assert.ok(summary.groups['GUARDED-SEND-UNWIRED fake level change at last precondition'] >= 2);
+  assert.ok(summary.groups['GUARDED-SEND-UNWIRED fake destination change at last precondition'] >= 2);
+  assert.ok(summary.groups['GUARDED-SEND-UNWIRED fake exception before setter'] >= 1);
+  assert.ok(summary.groups['GUARDED-SEND-UNWIRED fake exception after setter'] >= 2);
+  assert.ok(summary.groups['GUARDED-SEND-UNWIRED fake routing race limitation'] >= 2);
   console.log(`PASS: ${summary.checks} checks on reconstructed JS and mock host only; no .NET, Windows, Cubase or Nexus.`);
 } finally { rmSync(temporary, { recursive: true, force: true }); }

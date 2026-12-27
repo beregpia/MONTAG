@@ -447,8 +447,9 @@ function readParameter(root, objectId, tag) {
 }
 // Writes one parameter and reads it back in the same host callback. The read-back is a fresh host read; it is
 // reported as an observation and the broker decides verification. A parameter locked by someone else is refused.
-function applyParameter(root, objectId, tag, args) {
+function applyParameter(root, objectId, tag, args, precondition) {
     var before = readParameter(root, objectId, tag), requestedProcess = null, after, sent = false, dispatchRevision;
+    if (typeof precondition === 'function') { precondition(before); }
     if (before.edit_locked === true) { throw codedError('PARAMETER_LOCKED', 'the parameter is edit-locked by another controller; it was not changed', {parameter_tag: tag}); }
     if (typeof args.process_value === 'number') {
         if (!isFinite(args.process_value) || args.process_value < 0 || args.process_value > 1) { throw codedError('INVALID_ARGUMENT', 'process_value must be a finite number between 0 and 1'); }
@@ -739,6 +740,151 @@ function directSet(args) {
     result.target = identity || guard; result.object_id = objectId; result.parameter_tag = tag;
     return result;
 }
+// EXPERIMENTAL AND UNWIRED: never registered in dispatch, capabilities, OPCODE or the broker. This helper is
+// invoked only by the fake-host contract test. It is not a complete approval, project identity or pipe security
+// mechanism and must not be deployed for live writes until independently reviewed and integrated end-to-end.
+// It resolves the current mixer-root path and checks the proposed slot and parameter preconditions immediately
+// before a single host setter, rather than trusting an object ID or title from an earlier selected-root snapshot.
+function experimentalUnwiredGuardedSendLevel(args) {
+    var expected = args && args.expected, target, fx, list, selected, root, channels, i, j, id, uid, title;
+    var sourceMatches = 0, fxMatches = 0, sends = [], slots = [], seenIds = Object.create(null), seenUids = Object.create(null), reservedIds = Object.create(null), count;
+    var sendId, slotId, paramCount, tags = Object.create(null), params = Object.create(null), required = ['enabled', 'level', 'pre', 'edit', 'destination'];
+    var requiredTitles = {enabled: 'Вкл.', level: 'Уровень', pre: 'Пре', edit: 'Правка', destination: 'Выход'};
+    var key, tag, val, expectedValue, currentDb, desiredDb, receipt;
+    function invalid(code, message) { throw codedError(code, message); }
+    function validText(value) { return typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\x00-\x1f\x7f]/.test(value); }
+    function validId(value) { return typeof value === 'number' && isFinite(value) && Math.floor(value) === value && value >= 0 && value <= 9007199254740991; }
+    function strictDb(value) { return typeof value === 'string' && /^-(?:0|[1-9]\d?)(?:\.\d{1,2})?$/.test(value); }
+    if (!expected || !expected.target || !expected.fx_target || !expected.sends || !expected.slot || !expected.parameters ||
+        !validText(expected.target.unique_id) || !validId(expected.target.runtime_id) || !validId(expected.target.bank_index) ||
+        !validText(expected.fx_target.unique_id) || !validId(expected.fx_target.runtime_id) || !validId(expected.fx_target.bank_index) ||
+        !validText(expected.source_title) || !validText(expected.fx_title) || !validText(expected.sends.unique_id) ||
+        !validText(expected.slot.unique_id) || !validText(expected.slot.title) ||
+        !validId(expected.sends.object_id) || !validId(expected.slot.object_id) || !strictDb(args.desired_display_value)) {
+        invalid('INVALID_ARGUMENT', 'incomplete experimental Send preconditions');
+    }
+    if (runtime.state.playing !== false || runtime.state.recording !== false) { invalid('TRANSPORT_NOT_STOPPED', 'stopped and non-recording transport must be known'); }
+    target = resolveTarget(expected.target); fx = resolveTarget(expected.fx_target);
+    if (target.unique_id === fx.unique_id || target.object_id === fx.object_id || target.title !== expected.source_title || fx.title !== expected.fx_title) {
+        invalid('TARGET_CHANGED', 'source or FX channel changed');
+    }
+    list = mixerChannels(); channels = list.channels;
+    if (list.total !== channels.length || list.total > MAX_CHANNELS) { invalid('MIXER_INCOMPLETE', 'all mixer channel identities must be visible'); }
+    for (i = 0; i < channels.length; i += 1) {
+        reservedIds[channels[i].object_id] = true;
+        if (channels[i].title === expected.source_title) { sourceMatches += 1; }
+        if (channels[i].title === expected.fx_title) { fxMatches += 1; }
+    }
+    if (sourceMatches !== 1 || fxMatches !== 1) { invalid('TARGET_AMBIGUOUS', 'source or FX channel title is ambiguous'); }
+    selected = assertSelected({unique_id: target.unique_id, runtime_id: target.runtime_id});
+    if (selected.title !== expected.source_title) { invalid('TARGET_CHANGED', 'selected source title changed'); }
+    root = mixerRoot();
+    if (root.getObjectUniqueIDString(runtime.mapping, target.object_id) !== target.unique_id ||
+        root.getObjectTitle(runtime.mapping, target.object_id) !== expected.source_title ||
+        root.getObjectUniqueIDString(runtime.mapping, fx.object_id) !== fx.unique_id ||
+        root.getObjectTitle(runtime.mapping, fx.object_id) !== expected.fx_title) { invalid('TARGET_CHANGED', 'mixer-root channel identity changed'); }
+    count = root.getNumberOfChildObjects(runtime.mapping, target.object_id);
+    if (!validId(count) || count > 64) { invalid('TREE_INCOMPLETE', 'source child list is too large'); }
+    for (i = 0; i < count; i += 1) {
+        id = root.getChildObjectID(runtime.mapping, target.object_id, i);
+        if (!validId(id)) { invalid('TREE_AMBIGUOUS', 'source child ID is invalid'); }
+        uid = root.getObjectUniqueIDString(runtime.mapping, id);
+        if (!validId(id) || !validText(uid) || reservedIds[id] || seenIds[id] || seenUids[uid]) { invalid('TREE_AMBIGUOUS', 'source children lack unique identities'); }
+        seenIds[id] = true; seenUids[uid] = true; reservedIds[id] = true;
+        if (root.getObjectUniqueName(runtime.mapping, id) === 'Sends') { sends.push(id); }
+    }
+    if (sends.length !== 1) { invalid('SEND_CONTAINER_AMBIGUOUS', 'expected one Sends child'); }
+    sendId = sends[0];
+    if (sendId !== expected.sends.object_id || root.getObjectUniqueIDString(runtime.mapping, sendId) !== expected.sends.unique_id) {
+        invalid('TARGET_CHANGED', 'Sends container changed');
+    }
+    count = root.getNumberOfChildObjects(runtime.mapping, sendId); seenIds = Object.create(null); seenUids = Object.create(null);
+    if (!validId(count) || count < 1 || count > 64) { invalid('TREE_INCOMPLETE', 'Send child list is unavailable or too large'); }
+    for (i = 0; i < count; i += 1) {
+        id = root.getChildObjectID(runtime.mapping, sendId, i);
+        if (!validId(id)) { invalid('TREE_AMBIGUOUS', 'Send child ID is invalid'); }
+        uid = root.getObjectUniqueIDString(runtime.mapping, id);
+        if (!validId(id) || !validText(uid) || reservedIds[id] || seenIds[id] || seenUids[uid]) { invalid('TREE_AMBIGUOUS', 'Send children lack unique identities'); }
+        seenIds[id] = true; seenUids[uid] = true;
+        if (root.getObjectUniqueName(runtime.mapping, id) === 'Slot') { slots.push(id); }
+    }
+    if (slots.length !== 1) { invalid('SEND_SLOT_AMBIGUOUS', 'expected one first-slot label'); }
+    slotId = slots[0]; title = root.getObjectTitle(runtime.mapping, slotId);
+    if (slotId !== expected.slot.object_id || root.getObjectUniqueIDString(runtime.mapping, slotId) !== expected.slot.unique_id || title !== expected.slot.title) {
+        invalid('TARGET_CHANGED', 'Send slot identity or title changed');
+    }
+    paramCount = root.getNumberOfParameters(runtime.mapping, slotId);
+    if (paramCount !== 5) { invalid('PARAMETERS_INCOMPLETE', 'expected five Send parameters'); }
+    for (i = 0; i < paramCount; i += 1) {
+        tag = root.getParameterTagByIndex(runtime.mapping, slotId, i); title = root.getParameterTitle(runtime.mapping, slotId, tag, 256);
+        if (!validId(tag) || tags[tag] || !validText(title) || Object.prototype.hasOwnProperty.call(params, title)) {
+            invalid('PARAMETERS_AMBIGUOUS', 'Send tags or titles are ambiguous');
+        }
+        tags[tag] = true; params[title] = tag;
+    }
+    for (j = 0; j < required.length; j += 1) {
+        key = required[j]; expectedValue = expected.parameters[key]; title = requiredTitles[key]; tag = params[title];
+        if (!expectedValue || !validId(expectedValue.tag) || expectedValue.tag !== tag || expectedValue.title !== title ||
+            typeof expectedValue.display_value !== 'string' || typeof expectedValue.process_value !== 'number' || !isFinite(expectedValue.process_value)) {
+            invalid('PARAMETER_CHANGED', 'Send parameter identity or precondition is invalid');
+        }
+        val = readParameter(root, slotId, tag);
+        if (val.display_value !== expectedValue.display_value || val.process_value !== expectedValue.process_value) {
+            invalid('PARAMETER_CHANGED', 'Send parameter state changed');
+        }
+    }
+    if (expected.parameters.enabled.process_value !== 1 || expected.parameters.enabled.display_value !== 'Вкл.' ||
+        expected.parameters.pre.process_value !== 0 || expected.parameters.pre.display_value !== 'Выкл.' ||
+        expected.parameters.destination.display_value !== fx.title) { invalid('ROUTING_CHANGED', 'Send enable, mode or destination changed'); }
+    tag = params[requiredTitles.level]; val = readParameter(root, slotId, tag);
+    if (typeof root.getParameterEditLockState !== 'function' || val.edit_locked !== false ||
+        typeof root.setParameterDisplayValue !== 'function' || typeof root.getParameterDisplayUnits !== 'function' ||
+        root.getParameterDisplayUnits(runtime.mapping, slotId, tag) !== 'dB' ||
+        typeof val.process_value !== 'number' || !isFinite(val.process_value) || val.process_value < 0 || val.process_value > 1 ||
+        val.process_value !== expected.parameters.level.process_value || val.display_value !== expected.parameters.level.display_value || !strictDb(val.display_value)) {
+        invalid('LEVEL_UNAVAILABLE', 'Send level is locked or has an unsupported representation');
+    }
+    currentDb = Number(val.display_value); desiredDb = Number(args.desired_display_value);
+    if (!isFinite(currentDb) || !isFinite(desiredDb) || currentDb < -60 || currentDb > 0 || desiredDb < -60 || desiredDb > 0 ||
+        desiredDb >= currentDb || currentDb - desiredDb > 3) { invalid('LEVEL_OUT_OF_RANGE', 'experimental change must be a bounded decrease'); }
+    receipt = applyParameter(root, slotId, tag, {display_value: args.desired_display_value}, function (before) {
+        var k, wanted, observed, parentCount, matches, foundId, childId;
+        function checkDirectChild(parent, child, uniqueName) {
+            parentCount = root.getNumberOfChildObjects(runtime.mapping, parent); matches = 0; foundId = false;
+            if (!validId(parentCount) || parentCount > 64) { invalid('TREE_INCOMPLETE', 'tree changed before setter'); }
+            for (k = 0; k < parentCount; k += 1) {
+                childId = root.getChildObjectID(runtime.mapping, parent, k);
+                if (!validId(childId)) { invalid('TREE_AMBIGUOUS', 'child ID changed before setter'); }
+                if (root.getObjectUniqueName(runtime.mapping, childId) === uniqueName) { matches += 1; if (childId === child) { foundId = true; } }
+            }
+            if (matches !== 1 || !foundId) { invalid('TARGET_CHANGED', 'Send path changed before setter'); }
+        }
+        if (runtime.state.playing !== false || runtime.state.recording !== false) { invalid('TRANSPORT_NOT_STOPPED', 'transport changed before setter'); }
+        assertSelected({unique_id: target.unique_id, runtime_id: target.runtime_id});
+        if (root.getObjectUniqueIDString(runtime.mapping, target.object_id) !== target.unique_id ||
+            root.getObjectTitle(runtime.mapping, target.object_id) !== expected.source_title ||
+            root.getObjectUniqueIDString(runtime.mapping, fx.object_id) !== fx.unique_id ||
+            root.getObjectTitle(runtime.mapping, fx.object_id) !== expected.fx_title ||
+            root.getObjectUniqueIDString(runtime.mapping, sendId) !== expected.sends.unique_id ||
+            root.getObjectUniqueIDString(runtime.mapping, slotId) !== expected.slot.unique_id ||
+            root.getObjectTitle(runtime.mapping, slotId) !== expected.slot.title) { invalid('TARGET_CHANGED', 'identities changed before setter'); }
+        checkDirectChild(target.object_id, sendId, 'Sends'); checkDirectChild(sendId, slotId, 'Slot');
+        if (root.getNumberOfParameters(runtime.mapping, slotId) !== 5 ||
+            root.getParameterDisplayUnits(runtime.mapping, slotId, tag) !== 'dB') { invalid('PARAMETER_CHANGED', 'Send parameter layout changed before setter'); }
+        for (j = 0; j < required.length; j += 1) {
+            key = required[j]; wanted = expected.parameters[key];
+            if (root.getParameterTitle(runtime.mapping, slotId, wanted.tag, 256) !== requiredTitles[key]) {
+                invalid('PARAMETER_CHANGED', 'Send parameter title changed before setter');
+            }
+            observed = key === 'level' ? before : readParameter(root, slotId, wanted.tag);
+            if (observed.process_value !== wanted.process_value || observed.display_value !== wanted.display_value ||
+                (key === 'level' && observed.edit_locked !== false)) { invalid('PARAMETER_CHANGED', 'Send parameter changed before setter'); }
+        }
+    });
+    receipt.target = target; receipt.fx_target = fx; receipt.sends_object_id = sendId; receipt.object_id = slotId; receipt.parameter_tag = tag;
+    return receipt;
+}
+
 // A parameter read addressed by target (or pinned selection) is a fresh host read; without an address the call is
 // a bounded snapshot of a DirectAccess root.
 function directGet(args) {

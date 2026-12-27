@@ -22,7 +22,7 @@ try {
  const input=join(inputDir,'driver.js');writeFileSync(input,driverBytes);
  const run=spawnSync(process.execPath,[join(diag,'midi-probe-offline-prepare.mjs'),input],{encoding:'utf8',timeout:120000});
  assert.equal(run.status,0,run.stderr+' '+run.stdout);
- const result=JSON.parse(run.stdout.trim());assert.equal(result.status,'ok');assert.equal(result.mock_contract_checks,195);assert.equal(result.mock_hello_only_checks,11);assert.equal(result.installed,false);assert.equal(result.live_test_authorized,false);
+ const result=JSON.parse(run.stdout.trim());assert.equal(result.status,'ok');assert.ok(result.mock_contract_checks>=272);assert.equal(result.mock_hello_only_checks,11);assert.equal(result.installed,false);assert.equal(result.live_test_authorized,false);
  candidateDir=dirname(result.staged_text_file);assert.notEqual(candidateDir,inputDir);assert.equal(readFileSync(input,'utf8'),driver);const staged=readFileSync(result.staged_text_file,'utf8');assert.ok(staged.includes("envelope.operation !== 'system.hello'"));assert.ok(staged.includes('__montagSendCategory'));
  writeFileSync(input,'wrong'); const refused=spawnSync(process.execPath,[join(diag,'midi-probe-offline-prepare.mjs'),input],{encoding:'utf8',timeout:120000});assert.equal(refused.status,1);assert.equal(JSON.parse(refused.stdout).reason,'SOURCE_HASH_MISMATCH');
  console.log('PASS: offline stage creation, synthetic driver mock contracts, pinned hash refusal, source untouched');

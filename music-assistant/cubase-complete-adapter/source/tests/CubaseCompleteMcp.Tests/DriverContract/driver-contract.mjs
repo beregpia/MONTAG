@@ -26,7 +26,7 @@ function check(name, ok, detail) {
 }
 
 function param(tag, title) { return { tag: tag, title: title, value: 0, display: '0', locked: false }; }
-function node(id, title, uniqueId, params) { return { id: id, title: title, uniqueId: uniqueId, params: params || [], children: [] }; }
+function node(id, title, uniqueId, params, uniqueName) { return { id: id, title: title, uniqueId: uniqueId, uniqueName: uniqueName, params: params || [], children: [] }; }
 function indexTree(root, table) { const map = table || {}; map[root.id] = root; for (const child of root.children) { indexTree(child, map); } return map; }
 function findParam(entry, tag) {
   const found = entry.params.filter(function (item) { return item.tag === tag; });
@@ -99,22 +99,38 @@ function createHost(options) {
       getBaseObjectID: function () { return typeof baseId === 'function' ? baseId() : baseId; },
       getNumberOfChildObjects: function (m, objectId) { return entry(objectId).children.length; },
       getChildObjectID: function (m, objectId, i) { return entry(objectId).children[i].id; },
-      getObjectUniqueName: function (m, objectId) { return entry(objectId).uniqueId; },
+      getObjectUniqueName: function (m, objectId) { const e = entry(objectId); return e.uniqueName === undefined ? e.uniqueId : e.uniqueName; },
       getObjectUniqueIDString: function (m, objectId) { return entry(objectId).uniqueId; },
       getObjectTitle: function (m, objectId) { return entry(objectId).title; },
       getNumberOfParameters: function (m, objectId) { return entry(objectId).params.length; },
       getParameterTagByIndex: function (m, objectId, i) { return entry(objectId).params[i].tag; },
       getParameterTitle: function (m, objectId, tag, maxLength) { const t = findParam(entry(objectId), tag).title; return maxLength && maxLength < t.length ? t.slice(0, maxLength) : t; },
-      getParameterProcessValue: function (m, objectId, tag) { return findParam(entry(objectId), tag).value; },
+      getParameterProcessValue: function (m, objectId, tag) {
+        const p = findParam(entry(objectId), tag);
+        if (p.title === 'Уровень' && opts.fakeLevelChangeOnRead) {
+          calls.fakeLevelReads = (calls.fakeLevelReads || 0) + 1;
+          if (calls.fakeLevelReads === opts.fakeLevelChangeOnRead) { p.value = 0.3; p.display = '-17.0'; }
+        }
+        if (p.title === 'Выход' && opts.fakeDestinationChangeOnRead) {
+          calls.fakeDestinationReads = (calls.fakeDestinationReads || 0) + 1;
+          if (calls.fakeDestinationReads === opts.fakeDestinationChangeOnRead) { p.value = 999; p.display = 'Changed by another actor'; }
+        }
+        return p.value;
+      },
       getParameterDisplayValue: function (m, objectId, tag) { return findParam(entry(objectId), tag).display; },
-      getParameterDisplayUnits: function () { return ''; },
+      getParameterDisplayUnits: function (m, objectId, tag) { return findParam(entry(objectId), tag).units || ''; },
       getParameterEditLockState: function (m, objectId, tag) { return findParam(entry(objectId), tag).locked; },
       setParameterEditLockState: function (m, objectId, tag, locked) { findParam(entry(objectId), tag).locked = locked; },
       setParameterProcessValue: function (m, objectId, tag, value) {
         const p = findParam(entry(objectId), tag); p.value = value; p.display = String(value);
         calls.directWrites.push({ objectId: objectId, tag: tag, value: value });
       },
-      setParameterDisplayValue: function (m, objectId, tag, value) { findParam(entry(objectId), tag).display = value; calls.directWrites.push({ objectId: objectId, tag: tag, display: value }); }
+      setParameterDisplayValue: function (m, objectId, tag, value) {
+        if (opts.displaySetterFault === 'before') { throw new Error('fake host failure before setter effect'); }
+        if (typeof opts.beforeDisplaySetter === 'function') { opts.beforeDisplaySetter(); }
+        findParam(entry(objectId), tag).display = value; calls.directWrites.push({ objectId: objectId, tag: tag, display: value });
+        if (opts.displaySetterFault === 'after') { throw new Error('fake host failure after setter effect'); }
+      }
     };
   }
 
@@ -570,6 +586,113 @@ scenario('SEND-WRITE-AUDIT root and child semantics', {}, function (host) {
     { target: target, object_id: 2001, parameter_tag: 0, process_value: 0.2 });
   check('scope membership alone allows the mock EQ child', result && result.mutation_sent === true &&
     host.calls.directWrites.length === before + 1 && host.calls.directWrites[before].objectId === 2001);
+});
+
+// This helper is deliberately not reachable by the driver's SysEx dispatch. It is exercised directly here,
+// against an artificial host, to develop checks before any broker/API integration or real-host authorization.
+function guardedSendFixture(host) {
+  const track = host.slots[0].current, fx = host.slots[1].current;
+  track.tree.title = 'SYNTHETIC_DRUM_01'; fx.tree.title = 'MONTAG_TEST_VRoom';
+  const enabled = param(101, 'Вкл.'); enabled.value = 1; enabled.display = 'Вкл.';
+  const level = param(102, 'Уровень'); level.value = 0.319; level.display = '-16.1'; level.units = 'dB';
+  const pre = param(103, 'Пре'); pre.value = 0; pre.display = 'Выкл.';
+  const edit = param(104, 'Правка'); edit.value = 0; edit.display = 'Выкл.';
+  const destination = param(105, 'Выход'); destination.value = 417; destination.display = 'MONTAG_TEST_VRoom';
+  const sends = node(2200, 'Посылы', 'mock-sends-id', [], 'Sends');
+  const slot = node(2201, '1- MONTAG_TEST_VRoom', 'mock-slot-id', [enabled, level, pre, edit, destination], 'Slot');
+  sends.children.push(slot, node(2202, '2', 'mock-slot-2-id', [], 'Slot 2'));
+  track.tree.children.push(sends); indexTree(track.tree, track.index);
+  host.bindingsByName.Play.mOnValueChange(host.device, host.mapping, 0);
+  host.bindingsByName.Record.mOnValueChange(host.device, host.mapping, 0);
+  const descriptor = p => ({tag:p.tag, title:p.title, process_value:p.value, display_value:p.display});
+  const args = {desired_display_value:'-18.00', expected:{target:channelTarget(host,0), fx_target:channelTarget(host,1),
+    source_title:track.tree.title, fx_title:fx.tree.title, sends:{object_id:sends.id,unique_id:sends.uniqueId},
+    slot:{object_id:slot.id,unique_id:slot.uniqueId,title:slot.title},
+    parameters:{enabled:descriptor(enabled),level:descriptor(level),pre:descriptor(pre),edit:descriptor(edit),destination:descriptor(destination)}}};
+  return {track,fx,sends,slot,enabled,level,pre,edit,destination,args};
+}
+function guardedSendRefused(host, args, expectedCode) {
+  const before = host.calls.directWrites.length;
+  let error = null;
+  try { host.context.experimentalUnwiredGuardedSendLevel(args); } catch (e) { error = e; }
+  check('fake callback is refused with ' + expectedCode, !!error && error.code === expectedCode, error && error.code);
+  check('refusal sent no fake setter', host.calls.directWrites.length === before);
+}
+scenario('GUARDED-SEND-UNWIRED successful fake callback', {}, function (host) {
+  const f = guardedSendFixture(host);
+  check('helper is not in the protocol opcode table', !Object.prototype.hasOwnProperty.call(host.context.OPCODE, 'send.set'));
+  check('helper is not in advertised capabilities', host.context.capabilities().operations.indexOf('send.set') < 0);
+  const result = host.context.experimentalUnwiredGuardedSendLevel(f.args);
+  check('exactly one fake level setter was called', host.calls.directWrites.length === 1 && host.calls.directWrites[0].objectId === 2201 && host.calls.directWrites[0].tag === 102, host.calls.directWrites);
+  check('the fake display was updated and receipt is not a verification', f.level.display === '-18.00' && result.mutation_sent === true && result.verified === undefined);
+});
+const guardedRefusals = [
+  ['missing inputs','INVALID_ARGUMENT',(h,f)=>{ delete f.args.expected; }],
+  ['unpinned channel object','INVALID_ARGUMENT',(h,f)=>{ delete f.args.expected.target.runtime_id; }],
+  ['unknown playback','TRANSPORT_NOT_STOPPED',(h,f)=>{ h.context.runtime.state.playing = null; }],
+  ['recording','TRANSPORT_NOT_STOPPED',(h,f)=>{ h.context.runtime.state.recording = true; }],
+  ['changed source identity','STALE_TARGET',(h,f)=>{ f.args.expected.target.runtime_id += 1; }],
+  ['changed FX identity','STALE_TARGET',(h,f)=>{ f.args.expected.fx_target.runtime_id += 1; }],
+  ['changed source title','TARGET_CHANGED',(h,f)=>{ f.track.tree.title = 'Other'; }],
+  ['duplicate FX title','TARGET_AMBIGUOUS',(h,f)=>{ h.slots[2].current.tree.title = f.fx.tree.title; }],
+  ['selection changed','TARGET_CHANGED',(h,f)=>{ h.state.selected = f.fx; }],
+  ['missing Send container','SEND_CONTAINER_AMBIGUOUS',(h,f)=>{ f.sends.uniqueName = 'Other'; }],
+  ['duplicate child unique id','TREE_AMBIGUOUS',(h,f)=>{ f.track.tree.children.push(node(2205,'Other',f.sends.uniqueId,[],'Other')); }],
+  ['channel object as child','TREE_AMBIGUOUS',(h,f)=>{ f.track.tree.children.push(f.fx.tree); }],
+  ['wrong container id','TARGET_CHANGED',(h,f)=>{ f.args.expected.sends.object_id += 1; }],
+  ['wrong container unique id','TARGET_CHANGED',(h,f)=>{ f.args.expected.sends.unique_id = 'changed'; }],
+  ['duplicate Send slot label','SEND_SLOT_AMBIGUOUS',(h,f)=>{ f.sends.children.push(node(2203,'other','mock-duplicate-slot',[],'Slot')); }],
+  ['duplicate Send child unique id','TREE_AMBIGUOUS',(h,f)=>{ f.sends.children.push(node(2203,'other',f.slot.uniqueId,[],'Slot 3')); }],
+  ['wrong slot id','TARGET_CHANGED',(h,f)=>{ f.args.expected.slot.object_id += 1; }],
+  ['wrong slot title','TARGET_CHANGED',(h,f)=>{ f.slot.title = 'changed'; }],
+  ['missing parameter','PARAMETERS_INCOMPLETE',(h,f)=>{ f.slot.params.pop(); }],
+  ['duplicate parameter tag','PARAMETERS_AMBIGUOUS',(h,f)=>{ f.pre.tag = f.level.tag; }],
+  ['duplicate parameter title','PARAMETERS_AMBIGUOUS',(h,f)=>{ f.pre.title = f.level.title; }],
+  ['changed level','PARAMETER_CHANGED',(h,f)=>{ f.level.display = '-17.0'; }],
+  ['changed routing','PARAMETER_CHANGED',(h,f)=>{ f.destination.display = 'other'; }],
+  ['changed enabled state','PARAMETER_CHANGED',(h,f)=>{ f.enabled.value = 0; }],
+  ['changed pre state','PARAMETER_CHANGED',(h,f)=>{ f.pre.display = 'Вкл.'; }],
+  ['matching but wrong destination','ROUTING_CHANGED',(h,f)=>{ f.destination.display = 'other'; f.args.expected.parameters.destination.display_value = 'other'; }],
+  ['locked level','LEVEL_UNAVAILABLE',(h,f)=>{ f.level.locked = true; }],
+  ['wrong units','LEVEL_UNAVAILABLE',(h,f)=>{ f.level.units = ''; }],
+  ['increase','LEVEL_OUT_OF_RANGE',(h,f)=>{ f.args.desired_display_value = '-15.0'; }],
+  ['excessive decrease','LEVEL_OUT_OF_RANGE',(h,f)=>{ f.args.desired_display_value = '-30.0'; }],
+  ['unsupported numeric format','INVALID_ARGUMENT',(h,f)=>{ f.args.desired_display_value = '-18,0'; }]
+];
+for (const [label, code, mutate] of guardedRefusals) {
+  scenario('GUARDED-SEND-UNWIRED refuses ' + label, {}, function (host) {
+    const f = guardedSendFixture(host); mutate(host,f); guardedSendRefused(host,f.args,code);
+  });
+}
+scenario('GUARDED-SEND-UNWIRED fake level change during reads', {fakeLevelChangeOnRead:2}, function (host) {
+  const f = guardedSendFixture(host); guardedSendRefused(host, f.args, 'LEVEL_UNAVAILABLE');
+});
+scenario('GUARDED-SEND-UNWIRED fake level change at last precondition', {fakeLevelChangeOnRead:3}, function (host) {
+  const f = guardedSendFixture(host); guardedSendRefused(host, f.args, 'PARAMETER_CHANGED');
+});
+scenario('GUARDED-SEND-UNWIRED fake destination change at last precondition', {fakeDestinationChangeOnRead:2}, function (host) {
+  const f = guardedSendFixture(host); guardedSendRefused(host, f.args, 'PARAMETER_CHANGED');
+});
+scenario('GUARDED-SEND-UNWIRED fake exception before setter', {displaySetterFault:'before'}, function (host) {
+  const f = guardedSendFixture(host); let error = null;
+  try { host.context.experimentalUnwiredGuardedSendLevel(f.args); } catch (e) { error = e; }
+  check('fake exception may occur before a setter effect', !!error && host.calls.directWrites.length === 0 && f.level.display === '-16.1');
+});
+scenario('GUARDED-SEND-UNWIRED fake exception after setter', {displaySetterFault:'after'}, function (host) {
+  const f = guardedSendFixture(host); let error = null;
+  try { host.context.experimentalUnwiredGuardedSendLevel(f.args); } catch (e) { error = e; }
+  check('fake exception can follow a setter effect', !!error && host.calls.directWrites.length === 1 && f.level.display === '-18.00');
+  check('error after a fake setter does not imply that nothing changed', !!error && error.message.indexOf('after setter effect') >= 0);
+});
+
+const raceOptions = {};
+scenario('GUARDED-SEND-UNWIRED fake routing race limitation', raceOptions, function (host) {
+  const f = guardedSendFixture(host);
+  raceOptions.beforeDisplaySetter = function () { f.destination.value = 999; f.destination.display = 'Changed by another actor'; };
+  const result = host.context.experimentalUnwiredGuardedSendLevel(f.args);
+  check('a host-side route change immediately before setter is not atomic with the earlier reads',
+    result.mutation_sent === true && f.destination.display === 'Changed by another actor' && host.calls.directWrites.length === 1);
+  check('this limitation must not be presented as an authorized or safe live operation', result.verified === undefined);
 });
 
 group('host object lifetime');
