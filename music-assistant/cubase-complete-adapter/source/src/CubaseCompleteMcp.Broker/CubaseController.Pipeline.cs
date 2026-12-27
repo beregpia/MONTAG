@@ -204,7 +204,7 @@ public sealed partial class CubaseController
                 Journal = entry,
                 OnDispatch = () =>
                 {
-                    if (proposal is not null && !_confirmations.TryConsume(proposal.ConfirmationId)) return false;
+                    if (proposal is not null && !_confirmations.Consume(proposal.ConfirmationId, session, operation.Key, operation.Arguments)) return false;
                     if (batchChild is not null && !batchChild.MarkDispatched()) return false;
                     if (context!.Journal is not null) context.Journal = _journal.MarkDispatching(context.Journal);
                     return true;

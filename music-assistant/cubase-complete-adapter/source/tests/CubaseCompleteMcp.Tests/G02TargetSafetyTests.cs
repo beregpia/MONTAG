@@ -254,11 +254,56 @@ public sealed class G02TargetSafetyTests
         var mismatch = store.Validate(proposal.ConfirmationId, "s", "track.delete", new JsonObject { ["action"] = "delete", ["target_handle"] = "x" });
         Assert.Equal(ErrorCodes.ConfirmationMismatch, mismatch.ErrorCode);
         Assert.True(store.Validate(proposal.ConfirmationId, "s", "track.delete", args).Ok);
-        Assert.True(store.TryConsume(proposal.ConfirmationId));
-        Assert.False(store.TryConsume(proposal.ConfirmationId));
+        Assert.True(store.Consume(proposal.ConfirmationId, "s", "track.delete", args));
+        Assert.False(store.Consume(proposal.ConfirmationId, "s", "track.delete", args));
         var expiring = store.Prepare("s", "track.delete", args, "delete");
         now += TimeSpan.FromMinutes(6);
         Assert.False(store.Validate(expiring.ConfirmationId, "s", "track.delete", args).Ok);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ApprovalExpiringWhileWaitingForLeaseNeverDispatches(bool batch)
+    {
+        long ticks = new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero).Ticks;
+        var store = new ConfirmationStore(TimeSpan.FromMinutes(1), () => new DateTimeOffset(Interlocked.Read(ref ticks), TimeSpan.Zero));
+        var coordinator = new MutationCoordinator(TimeSpan.FromSeconds(10));
+        using var harness = new ControllerHarness(coordinator: coordinator, confirmations: store);
+        var id = harness.CommandId("Edit", "Mystery Command");
+        JsonObject args = batch
+            ? new JsonObject { ["operations"] = new JsonArray(new JsonObject { ["id"] = "command", ["operation"] = "command", ["arguments"] = new JsonObject { ["action"] = "execute", ["id"] = id } }) }
+            : new JsonObject { ["action"] = "execute", ["id"] = id };
+        var operation = batch ? "batch" : "command";
+        var proposal = await harness.SendAsync(operation, (JsonObject)args.DeepClone());
+        Assert.Equal(ResultStatus.RequiresConfirmation, proposal.Status);
+        var token = proposal.Data!["confirmation_id"]!.GetValue<string>();
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var holder = Task.Run(() => coordinator.RunExclusiveAsync("test holder", async () =>
+        {
+            held.TrySetResult();
+            await release.Task;
+            return true;
+        }, _ => false, CancellationToken.None));
+        try
+        {
+            await held.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var commit = Task.Run(() => harness.SendAsync(operation, (JsonObject)args.DeepClone(), token));
+            Assert.True(SpinWait.SpinUntil(() => coordinator.Waiting == 1 || commit.IsCompleted, TimeSpan.FromSeconds(5)));
+            Assert.False(commit.IsCompleted);
+            Interlocked.Add(ref ticks, TimeSpan.FromMinutes(1).Ticks);
+            release.TrySetResult();
+            var result = await commit.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.NotEqual(ResultStatus.Ok, result.Status);
+            Assert.NotEqual(ExecutionState.Applied, result.ExecutionState);
+            Assert.Equal(0, harness.Driver.WriteCount("command.execute"));
+        }
+        finally
+        {
+            release.TrySetResult();
+            await holder.WaitAsync(TimeSpan.FromSeconds(5));
+        }
     }
 
     [Fact]

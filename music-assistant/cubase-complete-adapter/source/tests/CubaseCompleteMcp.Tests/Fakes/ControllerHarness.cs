@@ -22,7 +22,7 @@ public sealed class ControllerHarness : IDisposable
     public FakeDriver Driver { get; } = new();
     public FakeUi Ui { get; } = new();
     public FakeProcess Process { get; } = new();
-    public ConfirmationStore Confirmations { get; } = new();
+    public ConfirmationStore Confirmations { get; }
     public ExecutionJournal Journal { get; }
     public TargetHandleStore Targets { get; } = new();
     public MutationCoordinator Coordinator { get; }
@@ -39,8 +39,9 @@ public sealed class ControllerHarness : IDisposable
         TimeSpan.FromMilliseconds(50), TimeSpan.FromSeconds(10));
 
     public ControllerHarness(IPluginCatalogProvider? plugins = null, ControllerTimings? timings = null,
-        MutationCoordinator? coordinator = null)
+        MutationCoordinator? coordinator = null, ConfirmationStore? confirmations = null)
     {
+        Confirmations = confirmations ?? new ConfirmationStore();
         Directory.CreateDirectory(Root);
         Journal = new ExecutionJournal(Path.Combine(Root, "journal"));
         Compositions = new MidiCompositionService(Path.Combine(Root, "state"));

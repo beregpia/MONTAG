@@ -36,15 +36,20 @@ entries.set(key('first-connection', 'same-id'), 'unknown');
 assert.equal(entries.get(key('first-connection', 'same-id')), 'unknown');
 assert.equal(entries.get(key('new-connection', 'same-id')), undefined);
 
-// Approval is checked earlier, but the last dispatch hook currently only removes the ID.
-const validate = slice(safety, 'public ConfirmationCheck Validate(', '/// <summary>Atomically consumes');
-assert.match(validate, /item\.Proposal\.ExpiresAt < _clock\(\)/);
-const consume = slice(safety, 'public bool TryConsume(', '/// <summary>Validate-and-consume');
-assert.match(consume, /_items\.TryRemove\(id, out _\)/);
+// Source anchors for the proposed confirmation fix, not a substitute for running the .NET tests.
+const validate = slice(safety, 'public ConfirmationCheck Validate(', 'public bool Consume(');
+assert.match(validate, /item\.Proposal\.ExpiresAt <= _clock\(\)/);
+const consume = slice(safety, 'public bool Consume(', 'private void Prune(');
+assert.match(consume, /Validate\(id, clientSessionId, operation, arguments\)/);
+assert.match(consume, /_items\.TryRemove\(id, out var item\)/);
+assert.match(consume, /ReferenceEquals\(check\.Proposal, item\.Proposal\)/);
+assert.match(consume, /item\.Proposal\.ExpiresAt > _clock\(\)/);
 const hook = slice(pipeline, 'OnDispatch = () =>', 'BrokerResponse response;');
-assert.match(hook, /_confirmations\.TryConsume\(proposal\.ConfirmationId\)/);
-assert.doesNotMatch(hook, /_confirmations\.Validate\(/);
-assert.ok(hook.indexOf('_confirmations.TryConsume') < hook.indexOf('_journal.MarkDispatching'));
+assert.match(hook, /_confirmations\.Consume\(proposal\.ConfirmationId, session, operation\.Key, operation\.Arguments\)/);
+assert.ok(hook.indexOf('_confirmations.Consume') < hook.indexOf('_journal.MarkDispatching'));
+const batch = read('CubaseCompleteMcp.Broker/CubaseController.Batch.cs');
+assert.match(batch, /_confirmations\.Consume\(proposal!\.ConfirmationId, session, "batch.run", canonicalArguments\)/);
+assert.doesNotMatch(pipeline + batch, /_confirmations\.TryConsume\(/);
 
 // Existing generic direct writes are not the proposed Send-specific approval route.
 const classify = slice(planner, 'case "direct":', 'case "plugin":');

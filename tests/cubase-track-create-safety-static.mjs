@@ -20,13 +20,19 @@ for (const [path, expected] of Object.entries(safety)) {
   assert.equal(createHash('sha256').update(readFileSync(join(source, path))).digest('hex'), expected, path);
 }
 assert.deepEqual(Object.keys(safety).filter(path => safety[path] !== historic[path]).sort(), [
+  'src/CubaseCompleteMcp.Broker/CubaseController.Batch.cs',
+  'src/CubaseCompleteMcp.Broker/CubaseController.Execution.cs',
+  'src/CubaseCompleteMcp.Broker/CubaseController.Pipeline.cs',
   'src/CubaseCompleteMcp.Broker/CubaseController.Reads.cs',
   'src/CubaseCompleteMcp.Broker/CubaseController.Workflows.cs',
   'src/CubaseCompleteMcp.Core/MidiRemoteDriverGenerator.cs',
+  'src/CubaseCompleteMcp.Core/SafetyPolicy.cs',
   'tests/CubaseCompleteMcp.Tests/DriverContract/driver-contract.mjs',
+  'tests/CubaseCompleteMcp.Tests/Fakes/ControllerHarness.cs',
   'tests/CubaseCompleteMcp.Tests/Fakes/FakeHost.cs',
   'tests/CubaseCompleteMcp.Tests/G02TargetSafetyTests.cs',
   'tests/CubaseCompleteMcp.Tests/G04WorkflowTests.cs',
+  'tests/CubaseCompleteMcp.Tests/SafetyAndPipeTests.cs',
 ]);
 
 const workflows = read(join(source, 'src/CubaseCompleteMcp.Broker/CubaseController.Workflows.cs'));

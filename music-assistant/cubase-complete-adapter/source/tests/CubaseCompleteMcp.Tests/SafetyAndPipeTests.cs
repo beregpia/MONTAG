@@ -24,6 +24,48 @@ public sealed class SafetyAndPipeTests
         Assert.False(store.Consume(third.ConfirmationId, "session-a", "track", arguments));
     }
 
+    [Fact]
+    public void Confirmation_ExpiryIsCheckedAfterEarlyValidationAndAtExactBoundary()
+    {
+        var now = new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var store = new ConfirmationStore(TimeSpan.FromMinutes(1), () => now);
+        var args = new JsonObject { ["action"] = "delete" };
+        var proposal = store.Prepare("s", "track.delete", args, "delete");
+        Assert.True(store.Validate(proposal.ConfirmationId, "s", "track.delete", args).Ok);
+        now = proposal.ExpiresAt;
+        Assert.False(store.Consume(proposal.ConfirmationId, "s", "track.delete", args));
+    }
+
+    [Fact]
+    public void Confirmation_ExpiryBetweenValidationAndRemovalRefuses()
+    {
+        var before = new DateTimeOffset(2030, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var clockReads = 0;
+        var advanceDuringConsume = false;
+        var store = new ConfirmationStore(TimeSpan.FromMinutes(1), () =>
+            advanceDuringConsume && Interlocked.Increment(ref clockReads) >= 3 ? before.AddMinutes(1) : before);
+        var args = new JsonObject { ["action"] = "delete" };
+        var proposal = store.Prepare("s", "track.delete", args, "delete");
+        Assert.True(store.Validate(proposal.ConfirmationId, "s", "track.delete", args).Ok);
+        advanceDuringConsume = true;
+        // Prune and Validate see the old clock, while the final post-removal check sees expiry.
+        Assert.False(store.Consume(proposal.ConfirmationId, "s", "track.delete", args));
+        Assert.True(clockReads >= 3);
+        Assert.False(store.Consume(proposal.ConfirmationId, "s", "track.delete", args));
+    }
+
+    [Fact]
+    public async Task Confirmation_ConcurrentConsumptionHasAtMostOneWinner()
+    {
+        var store = new ConfirmationStore(TimeSpan.FromMinutes(1));
+        var args = new JsonObject { ["action"] = "delete" };
+        var proposal = store.Prepare("s", "track.delete", args, "delete");
+        var calls = Enumerable.Range(0, 32).Select(_ => Task.Run(() =>
+            store.Consume(proposal.ConfirmationId, "s", "track.delete", new JsonObject { ["action"] = "delete" })));
+        var results = await Task.WhenAll(calls);
+        Assert.Equal(1, results.Count(result => result));
+    }
+
     [Theory]
     [InlineData("track.delete")]
     [InlineData("project.overwrite")]

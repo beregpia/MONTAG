@@ -140,7 +140,7 @@ public sealed partial class CubaseController
             {
                 if (!approvalConsumed)
                 {
-                    if (!_confirmations.TryConsume(proposal!.ConfirmationId)) return false;
+                    if (!_confirmations.Consume(proposal!.ConfirmationId, session, "batch.run", canonicalArguments)) return false;
                     approvalConsumed = true;
                 }
                 if (!journalDispatching)

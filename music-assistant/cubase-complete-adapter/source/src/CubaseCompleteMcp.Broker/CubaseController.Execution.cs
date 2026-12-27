@@ -23,7 +23,7 @@ public sealed partial class CubaseController
         };
 
     private static BrokerResponse ApprovalRace(ExecutionContext context) => NotStarted(context.Request,
-        ErrorCodes.ConfirmationUnavailable, "The approval was already used by another request; nothing was sent.");
+        ErrorCodes.ConfirmationUnavailable, "The approval expired, changed, or was already used; nothing was sent.");
 
     /// <summary>
     /// Sends one driver write, then observes. The write is never repeated: on timeout only the observation stops.

@@ -77,7 +77,7 @@ public sealed class ConfirmationStore(TimeSpan? lifetime = null, Func<DateTimeOf
         if (!item.ClientSessionId.Equals(clientSessionId, StringComparison.Ordinal))
             return ConfirmationCheck.Invalid(ErrorCodes.ConfirmationUnavailable,
                 "The confirmation belongs to another client session.");
-        if (item.Proposal.ExpiresAt < _clock())
+        if (item.Proposal.ExpiresAt <= _clock())
             return ConfirmationCheck.Invalid(ErrorCodes.ConfirmationUnavailable, "The confirmation expired.");
         if (!item.Proposal.Operation.Equals(operation, StringComparison.Ordinal)
             || !CryptographicOperations.FixedTimeEquals(
@@ -89,19 +89,24 @@ public sealed class ConfirmationStore(TimeSpan? lifetime = null, Func<DateTimeOf
         return ConfirmationCheck.Valid(item.Proposal);
     }
 
-    /// <summary>Atomically consumes an approval. Only one caller can win.</summary>
-    public bool TryConsume(string id) => _items.TryRemove(id, out _);
-
-    /// <summary>Validate-and-consume in one step, for callers that dispatch immediately.</summary>
-    public bool Consume(string id, string clientSessionId, string operation, JsonObject? arguments) =>
-        Validate(id, clientSessionId, operation, arguments).Ok && TryConsume(id);
+    /// <summary>
+    /// Revalidates the request and atomically removes the same approval. Only one caller can win. Expiry is
+    /// checked again after removal, so an approval that expires during validation cannot authorize dispatch.
+    /// A mismatch detected during validation leaves the original approval available until expiry.
+    /// </summary>
+    public bool Consume(string id, string clientSessionId, string operation, JsonObject? arguments)
+    {
+        var check = Validate(id, clientSessionId, operation, arguments);
+        if (!check.Ok || !_items.TryRemove(id, out var item)) return false;
+        return ReferenceEquals(check.Proposal, item.Proposal) && item.Proposal.ExpiresAt > _clock();
+    }
 
     private void Prune()
     {
         var now = _clock();
         foreach (var pair in _items)
         {
-            if (pair.Value.Proposal.ExpiresAt < now)
+            if (pair.Value.Proposal.ExpiresAt <= now)
             {
                 _items.TryRemove(pair.Key, out _);
             }
